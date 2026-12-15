@@ -191,6 +191,37 @@ describe('引用侧机检（代码用到的键必须在词典里，v2.8.6）', (
   })
 })
 
+describe('v3.2.1：备份与修复拆成两个独立功能（一键备份 / 从备份修复）', () => {
+  it('两个设置行与各自弹窗文案键齐备', () => {
+    for (const key of [
+      'settings.backup.title', 'settings.backup.desc', 'settings.backup.btn',
+      'settings.repair.title', 'settings.repair.desc', 'settings.repair.btn',
+      'backupOnly.confirmTitle', 'backupOnly.confirmLead', 'backupOnly.confirmIntro', 'backupOnly.confirmStepsTitle',
+      'backupOnly.confirmSteps', 'backupOnly.confirmWarn', 'backupOnly.confirmBtn',
+      'backupOnly.progressTitle', 'backupOnly.progressDesc', 'backupOnly.phase.copy',
+      'backupOnly.result.title', 'backupOnly.result.failTitle', 'backupOnly.result.error', 'backupOnly.result.dir',
+      'backupOnly.result.stats', 'backupOnly.result.hint', 'backupOnly.result.copy', 'backupOnly.result.copied',
+      'repairFromBackup.title', 'repairFromBackup.lead', 'repairFromBackup.context', 'repairFromBackup.dirLabel',
+      'repairFromBackup.placeholder', 'repairFromBackup.listTitle', 'repairFromBackup.listEmpty',
+      'repairFromBackup.entryCount', 'repairFromBackup.probe.empty', 'repairFromBackup.probe.ok',
+      'repairFromBackup.probe.configAndSessions', 'repairFromBackup.probe.sessionsOnly',
+      'repairFromBackup.err.empty', 'repairFromBackup.err.missing', 'repairFromBackup.err.notDir',
+      'repairFromBackup.err.emptyDir', 'repairFromBackup.err.notBackup',
+      'repairFromBackup.hint', 'repairFromBackup.confirm',
+      'backupRepair.backup.timeUnknown', 'backupRepair.backup.kindManual', 'backupRepair.backup.kindPreUpgrade',
+      'backupRepair.backup.kindFull', 'backupRepair.backup.kindLegacy', 'backupRepair.result.source',
+    ]) {
+      expect(i18nPair(key), `缺键 ${key}`).toBeTruthy()
+    }
+  })
+
+  it('旧的合并入口键已删除（防止设置页/弹窗又引用回来）', () => {
+    for (const dead of ['settings.backupRepair.title', 'settings.backupRepair.desc', 'settings.backupRepair.btn', 'backupRepair.confirmTitle']) {
+      expect(i18nPair(dead), `应已删除 ${dead}`).toBeUndefined()
+    }
+  })
+})
+
 /**
  * v2.9.1「远程访问配置」：设置页一行 + 帮助/预检/成功三个弹窗 + 恢复默认确认弹窗。
  * 键名与 spec §6/§11 逐一对齐；长句分条数、风险/限制措辞、示例步骤与结果可操作性都在这里钉死。

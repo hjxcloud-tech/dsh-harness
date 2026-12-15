@@ -549,14 +549,24 @@ export class DshSettingTab extends PluginSettingTab {
         }),
       )
 
-    // v3.2.0：一键备份并修复（取代旧「会话修复」与「AED for DSH」两行）。
+    // v3.2.1：备份与修复拆成两个独立入口——「一键备份」只备份；「从备份修复」用用户指定的备份作恢复来源。
     new Setting(quickMaintCard)
-      .setName(t('settings.backupRepair.title'))
-      .setDesc(t('settings.backupRepair.desc'))
+      .setName(t('settings.backup.title'))
+      .setDesc(t('settings.backup.desc'))
       .setClass('dsh-bridge-status-row')
       .addButton((b) =>
-        b.setButtonText(t('settings.backupRepair.btn')).setCta().onClick(() => {
-          this.plugin.openBackupRepairModal()
+        b.setButtonText(t('settings.backup.btn')).setCta().onClick(() => {
+          this.plugin.openBackupOnlyModal()
+        }),
+      )
+
+    new Setting(quickMaintCard)
+      .setName(t('settings.repair.title'))
+      .setDesc(t('settings.repair.desc'))
+      .setClass('dsh-bridge-status-row')
+      .addButton((b) =>
+        b.setButtonText(t('settings.repair.btn')).onClick(() => {
+          this.plugin.openRepairFromBackupModal()
         }),
       )
 

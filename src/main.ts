@@ -17,10 +17,10 @@ import { defaultCandidates, detectDshConfig, isDshRepo, locateDshRepoDir } from 
 import { checkCliUpdate, checkDshUpdates, checkPluginUpdate, classifyDshTarget, compareVersions, gateByRelease, getCliDshVersion, getLocalDshVersion, pullCliUpdate, pullDshUpdates, type UpdateCheckResult } from './updater'
 import { InstallProgressModal, UpdatingModal } from './install-progress-modal'
 import { DEFAULT_DSH_REPO_URL, installDsh, startupCommandForInstall } from './installer'
-import { backupBeforeUpgrade, backupDshData, countSessionLogs, defaultCleanupBackupDir, defaultManualBackupDir, formatBytes, restoreDshData, uninstallGlobalCli, wipeDshRuntime } from './cleanup'
+import { backupBeforeUpgrade, backupDshData, backupManualDshData, countSessionLogs, defaultCleanupBackupDir, defaultManualBackupDir, formatBytes, listDshBackups, restoreDshData, uninstallGlobalCli, wipeDshRuntime, type BackupResult } from './cleanup'
 import { CleanReinstallModal, CleanupResultModal } from './cleanup-modal'
 import { backupAndRepairDshData, type BackupRepairResult, type DshRepairProgress } from './backup-repair'
-import { BackupRepairConfirmModal, BackupRepairResultModal } from './backup-repair-modal'
+import { BackupOnlyConfirmModal, BackupOnlyResultModal, BackupRepairResultModal, RepairFromBackupModal } from './backup-repair-modal'
 import { listSessions, resolveTargetSession, resetDshApiSession, sendTextToSession } from './dsh-api'
 import { StartupProfiler } from './startup-profiler'
 import { type BridgeInstallMode, bridgePackageDir, dshProfileDir, embedFrameUrl, hotkeyToPassthroughKey, isBridgeInstalled, writeBridgeFiles } from './bridge'
@@ -1128,21 +1128,81 @@ export default class DshHarnessPlugin extends Plugin {
     return embedFrameUrl(this.service?.getLaunchUrl() ?? '', endpointOrigin(this.endpoint()))
   }
 
-  // ---- v3.2.0：一键备份与修复（取代旧「会话修复」与 AED 入口）----
+  // ---- v3.2.1：备份与修复拆成两个独立功能（一键备份 / 从备份修复）----
 
-  /** 设置页「一键备份并修复」入口：先确认（会短暂停服），再执行。 */
-  openBackupRepairModal(): void {
+  /** 设置页「一键备份」入口：先确认（会短暂停服），再执行；只备份、不修复。 */
+  openBackupOnlyModal(): void {
     if (this.backupRepairRunning) {
       new Notice(t('settings.backupRepair.btnBusy'), 6000)
       return
     }
     const home = this.dshHomeDir()
-    new BackupRepairConfirmModal(this.app, {
+    new BackupOnlyConfirmModal(this.app, {
       home,
       profile: this.settings.profile,
       backupDirPreview: defaultManualBackupDir(home),
-      onConfirm: () => void this.runBackupAndRepair(),
+      onConfirm: () => void this.runBackupOnly(),
     }).open()
+  }
+
+  /** 设置页「从备份修复」入口：列出已有备份供回填，用户确认目录后再执行。 */
+  openRepairFromBackupModal(): void {
+    if (this.backupRepairRunning) {
+      new Notice(t('settings.backupRepair.btnBusy'), 6000)
+      return
+    }
+    const home = this.dshHomeDir()
+    void listDshBackups(home)
+      .then((backups) => {
+        // 默认优先填最新一份手动持久备份，其次任何一份备份
+        const preferred = backups.find((info) => info.kind === 'manual' || info.protected) ?? backups[0]
+        new RepairFromBackupModal(this.app, {
+          home,
+          profile: this.settings.profile,
+          backups,
+          defaultDir: preferred?.dir ?? '',
+          onConfirm: (dir) => void this.runRepairFromBackup(dir),
+        }).open()
+      })
+      .catch((err: unknown) => {
+        new Notice(t('err.failed') + '：' + (err instanceof Error ? err.message : String(err)), 10000)
+      })
+  }
+
+  /** 端口探活（失败按离线处理）。 */
+  private async probeOnline(): Promise<boolean> {
+    try {
+      return await this.service.probe()
+    } catch {
+      return false
+    }
+  }
+
+  /** 备份/修复前的停服（快照一致）：结束本机 DSH 进程并重建 ServiceManager。 */
+  private async stopDshForMaintenance(): Promise<void> {
+    await this.killAllDshProcesses()
+    this.service?.dispose()
+    this.buildService()
+    this.resetAuthState()
+  }
+
+  /** 备份/修复后的恢复：原先在线或开启了自动启动则拉起（显式启动，不受 autoStart 限制），并刷新面板。 */
+  private async restartDshAfterMaintenance(wasOnline: boolean): Promise<string> {
+    let restartError = ''
+    try {
+      this.reconfigureService()
+      this.resetAuthState()
+      if (wasOnline || this.settings.autoStart) {
+        const state = await this.service.ensureOnline(true)
+        if (state.kind !== 'online') restartError = state.message
+      }
+      await this.refreshView()
+      if (!this.settings.bridgeEnabled) this.clearActiveFileContext()
+      else this.scheduleActiveFileSync(0)
+    } catch (err) {
+      restartError = err instanceof Error ? err.message : String(err)
+    }
+    return restartError
   }
 
   /** 进度回调 → 统一文案与百分比（阶段区间与后端实际顺序一致）。 */
@@ -1172,11 +1232,51 @@ export default class DshHarnessPlugin extends Plugin {
   }
 
   /**
-   * 一键备份 + 修复执行体：
-   * 停服 → 持久手动备份（不被轮换覆盖）→ 聊天记录预检/修复/复核 → 配置校验/修复 → 重启服务 → 结果弹窗。
-   * 即使备份/修复失败也尽力把停掉的服务拉回，避免用户留在离线状态。
+   * 一键备份执行体（只备份，不修复）：
+   * 停服 → 持久手动备份（不被轮换覆盖）→ 重启服务 → 结果弹窗（目录 + 内容统计 + 后续用途）。
+   * 备份失败也尽力把停掉的服务拉回，避免用户留在离线状态。
    */
-  async runBackupAndRepair(): Promise<void> {
+  async runBackupOnly(): Promise<void> {
+    if (this.backupRepairRunning) return
+    this.backupRepairRunning = true
+    const home = this.dshHomeDir()
+    const progress = new TaskProgressModal(this.app, {
+      title: t('backupOnly.progressTitle'),
+      description: t('backupOnly.progressDesc'),
+      initialStatus: t('backupRepair.phase.stop'),
+    })
+    progress.open()
+    const wasOnline = await this.probeOnline()
+    let result: BackupResult | null = null
+    let error = ''
+    try {
+      progress.update(t('backupRepair.phase.stop'), 2)
+      await this.stopDshForMaintenance()
+      progress.update(t('backupOnly.phase.copy'), 20)
+      result = await backupManualDshData(home)
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err)
+    }
+    progress.update(t('backupRepair.phase.restart'), 90)
+    const restartError = await this.restartDshAfterMaintenance(wasOnline)
+    progress.done()
+    progress.close()
+    this.backupRepairRunning = false
+    new BackupOnlyResultModal(this.app, {
+      result,
+      error,
+      restartError,
+      onCopy: (text) => void copyTextToClipboard(text),
+    }).open()
+    refreshSettingTab(this.settingsTab)
+  }
+
+  /**
+   * 「从备份修复」执行体：
+   * 停服 → 先为当前状态新建一份保险备份 → 以用户指定备份为恢复来源修复聊天记录/配置 → 重启 → 结果弹窗。
+   * 指定的备份会作为配置恢复的首选来源；其余历史备份仅作后备。
+   */
+  async runRepairFromBackup(restoreFromBackupDir: string): Promise<void> {
     if (this.backupRepairRunning) return
     this.backupRepairRunning = true
     const home = this.dshHomeDir()
@@ -1187,23 +1287,16 @@ export default class DshHarnessPlugin extends Plugin {
       initialStatus: t('backupRepair.phase.stop'),
     })
     progress.open()
-    let wasOnline = false
+    const wasOnline = await this.probeOnline()
     let result: BackupRepairResult | null = null
     let thrown = ''
     try {
-      try {
-        wasOnline = await this.service.probe()
-      } catch {
-        wasOnline = false
-      }
       progress.update(t('backupRepair.phase.stop'), 2)
-      await this.killAllDshProcesses()
-      this.service?.dispose()
-      this.buildService()
-      this.resetAuthState()
+      await this.stopDshForMaintenance()
       result = await backupAndRepairDshData({
         home,
         profile,
+        restoreFromBackupDir,
         ensureBridge: this.settings.bridgeEnabled,
         bridgeVersion: this.manifest.version,
         bridgeInstallMode: this.bridgeInstallMode(),
@@ -1218,20 +1311,7 @@ export default class DshHarnessPlugin extends Plugin {
 
     // 无论修复结果如何，服务已停：恢复重启（原在线或开了自动启动时），否则至少刷新面板
     progress.update(t('backupRepair.phase.restart'), 97)
-    let restartError = ''
-    try {
-      this.reconfigureService()
-      this.resetAuthState()
-      if (wasOnline || this.settings.autoStart) {
-        const state = await this.service.ensureOnline()
-        if (state.kind !== 'online') restartError = state.message
-      }
-      await this.refreshView()
-      if (!this.settings.bridgeEnabled) this.clearActiveFileContext()
-      else this.scheduleActiveFileSync(0)
-    } catch (err) {
-      restartError = err instanceof Error ? err.message : String(err)
-    }
+    const restartError = await this.restartDshAfterMaintenance(wasOnline)
 
     if (result === null) {
       const err = thrown !== '' ? thrown : t('err.failed')
@@ -1240,6 +1320,7 @@ export default class DshHarnessPlugin extends Plugin {
         home,
         profile,
         backupDir: '',
+        sourceBackupDir: restoreFromBackupDir,
         backup: null,
         sessions: null,
         config: null,

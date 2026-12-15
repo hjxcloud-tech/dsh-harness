@@ -27,7 +27,10 @@ import {
 } from './session-repair'
 
 /**
- * 一键备份与修复（v3.2.0）——取代旧「修复会话」入口，并把「备份」升级为**手动持久备份**。
+ * 备份与修复（v3.2.0 取代旧「修复会话」入口并把「备份」升级为**手动持久备份**；
+ * v3.2.1 起拆成两个独立功能：「一键备份」只调 {@link backupManualDshData}；
+ * {@link backupAndRepairDshData} 作为「从备份修复」的执行体——先为当前状态留保险备份，
+ * 再以用户指定的 `restoreFromBackupDir` 作为配置恢复的首选来源）。
  *
  * 用户诉求（原话）：「增加一键备份以及修复聊天记录、配置的功能（该备份不被自动覆盖）」。
  * 一次调用（{@link backupAndRepairDshData}）按固定顺序做四件事：
@@ -321,6 +324,11 @@ export interface ConfigRepairOptions {
   validateYaml?: YamlValidator
   /** 额外的备份目录（用户把备份放到自定义位置时，由调用方显式传入）；默认扫描 home 同级。 */
   extraBackupDirs?: string[]
+  /**
+   * v3.2.1：用户指定的恢复来源备份目录。非空时把它排到候选列表最前（配置恢复优先用它；
+   * 其它历史备份仅在后备位置）。目录不存在或缺少可读 manifest 时追加警告并回退通常顺序。
+   */
+  preferredBackupDir?: string
   /** 排除的备份目录（例如不希望把刚建的备份当作恢复来源）；默认不排除。 */
   excludeBackupDirs?: string[]
   now?: Date
@@ -859,7 +867,7 @@ function hasBridgeOverrideWithoutName(content: string): boolean {
 }
 
 /**
- * 配置检查与修复（v3.2.0 新「一键备份与修复」的配置部分）。
+ * 配置检查与修复（v3.2.0 引入「备份与修复」时的配置部分；v3.2.1 起服务于「从备份修复」）。
  *
  * 自动修（可逆，写前先归档原件，写后复验）：
  * - `cordis.patch.yml`：缺失 → 备份恢复 / 用桥接条目新建；有效但缺桥接条目或残留 dsh-fix 禁用块 →
@@ -929,9 +937,27 @@ export async function repairDshConfig(opts: ConfigRepairOptions): Promise<Config
   }
 
   // ---- 备份候选（时间倒序；用于「从最近有效备份恢复」） ----
-  const allBackups = await listDshBackups(home, { extraDirs: opts.extraBackupDirs })
+  const preferredDir = String(opts.preferredBackupDir ?? '').trim()
+  const extraDirs = [...(opts.extraBackupDirs ?? [])]
+  if (preferredDir !== '' && !extraDirs.some((d) => resolve(d) === resolve(preferredDir))) extraDirs.push(preferredDir)
+  const allBackups = await listDshBackups(home, { extraDirs })
   const excluded = new Set((opts.excludeBackupDirs ?? []).map((d) => resolve(d)))
-  const backups = allBackups.filter((info) => !excluded.has(resolve(info.dir)))
+  let backups = allBackups.filter((info) => !excluded.has(resolve(info.dir)))
+
+  // v3.2.1「从备份修复」：用户指定的备份排到最前（配置恢复优先用它；其余备份仍作后备）。
+  if (preferredDir !== '') {
+    const wanted = resolve(preferredDir)
+    const hitIndex = backups.findIndex((info) => resolve(info.dir) === wanted)
+    if (hitIndex === -1) {
+      warnings.push(`指定的恢复来源备份不可用（未找到或缺少可读 manifest）：${wanted}；将按最近的有效备份恢复`)
+    } else {
+      const [hit] = backups.splice(hitIndex, 1)
+      if (!hit.valid) {
+        warnings.push(`指定的恢复来源备份缺少可读 manifest（仅能做聊天记录修复参考，不能恢复配置）：${hit.dir}；配置恢复将改用其它有效备份`)
+      }
+      backups = [hit, ...backups]
+    }
+  }
 
   // ---- 归档（每个文件只归档一次；有写盘才创建目录） ----
   const archivedOnce = new Map<string, string>()
@@ -1703,6 +1729,11 @@ function describePatchActions(actions: string[]): string {
 export interface BackupAndRepairOptions {
   home: string
   profile?: string
+  /**
+   * v3.2.1「从备份修复」：用户指定的恢复来源备份目录（例如手动备份目录）。
+   * 非空时配置恢复优先从该备份取内容；`backup` 仍会先为当前状态新建一份保险备份。
+   */
+  restoreFromBackupDir?: string
   /** 是否真修复（默认 true）；false＝只做持久手动备份 + 只读诊断（不写任何会话/配置）。 */
   apply?: boolean
   /** 手动持久备份选项（自定义目录 / 时间注入 / 复制前停服回调）。 */
@@ -1733,6 +1764,8 @@ export interface BackupRepairResult {
   profile: string
   /** 本次手动持久备份目录（失败时为空串）。 */
   backupDir: string
+  /** v3.2.1：本次修复指定的恢复来源备份（未指定时 undefined）。 */
+  sourceBackupDir?: string
   backup: BackupResult | null
   sessions: SessionRepairOutcome | null
   config: ConfigRepairSummary | null
@@ -1744,11 +1777,12 @@ export interface BackupRepairResult {
 }
 
 /**
- * 一键备份与修复入口（UI 按钮直接调用）：
+ * 「从备份修复」入口（UI 按钮直接调用；一键备份只调 {@link backupManualDshData}）：
  *   备份（持久、不轮换）→ 会话预检/修复/复核 → 配置检查/修复 → 返回结构化摘要。
  *
  * 顺序保证：备份失败立即返回 `ok:false` 且**不做任何修复**（原数据不动）。
  * 恢复/修复所需的「历史备份」扫描 home 同级目录（如需包含自定义备份位置，传 `config.extraBackupDirs`）。
+ * v3.2.1：传 `restoreFromBackupDir` 时，该备份排到恢复候选最前（配置恢复优先用它；其余备份仅作后备）。
  * 若在 `backup.beforeBackup` 里停了 DSH 服务，调用方需在拿到结果后自行重启服务（本函数不重启）。
  */
 export async function backupAndRepairDshData(opts: BackupAndRepairOptions): Promise<BackupRepairResult> {
@@ -1763,6 +1797,7 @@ export async function backupAndRepairDshData(opts: BackupAndRepairOptions): Prom
     home,
     profile,
     backupDir: '',
+    sourceBackupDir: opts.restoreFromBackupDir !== undefined && opts.restoreFromBackupDir.trim() !== '' ? resolve(opts.restoreFromBackupDir) : undefined,
     backup: null,
     sessions: null,
     config: null,
@@ -1805,7 +1840,7 @@ export async function backupAndRepairDshData(opts: BackupAndRepairOptions): Prom
     warnings.push(`${String(sessions.skipped)} 个跨版本会话未改写（由 DSH 打开时按官方迁移链自行迁移）`)
   }
 
-  // ④ 配置修复（归档原件放本次备份目录下，恢复来源为历史备份）
+  // ④ 配置修复（归档原件放本次备份目录下；恢复来源＝用户指定备份（如有）优先，其次历史备份）
   opts.onProgress?.({ phase: 'config' })
   let config: ConfigRepairSummary
   try {
@@ -1815,6 +1850,7 @@ export async function backupAndRepairDshData(opts: BackupAndRepairOptions): Prom
       profile,
       archiveDir: join(backupDir, 'config-originals'),
       apply,
+      preferredBackupDir: opts.restoreFromBackupDir,
       ensureBridge: opts.ensureBridge ?? true,
       bridgeVersion: opts.bridgeVersion ?? opts.config?.bridgeVersion,
       bridgeInstallMode: opts.bridgeInstallMode ?? opts.config?.bridgeInstallMode,
@@ -1846,6 +1882,7 @@ export async function backupAndRepairDshData(opts: BackupAndRepairOptions): Prom
     home,
     profile,
     backupDir,
+    sourceBackupDir: opts.restoreFromBackupDir !== undefined && opts.restoreFromBackupDir.trim() !== '' ? resolve(opts.restoreFromBackupDir) : undefined,
     backup,
     sessions,
     config,

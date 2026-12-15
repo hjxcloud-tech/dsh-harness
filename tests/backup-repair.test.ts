@@ -619,6 +619,61 @@ describe('repairDshConfig：storages/workspace.json 与 sessions 一致性（只
 })
 
 /* -------------------------------------------------------------------------- */
+/* repairDshConfig：preferredBackupDir（v3.2.1「从备份修复」指定恢复来源）      */
+/* -------------------------------------------------------------------------- */
+
+describe('repairDshConfig：preferredBackupDir（用户指定的恢复来源优先）', () => {
+  /** 可区分的合法 profile package.json（bundles 里带标记，便于断言用了哪份备份）。 */
+  const pkgWith = (mark: string): string =>
+    JSON.stringify({ name: 'dsh-profile-web', version: '0.0.0', dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', mark] } } }, null, 2) + '\n'
+
+  it('两份备份都可用时，优先用指定备份（即使它不是最新的一份）', async () => {
+    const { root, home, profileDir } = makeConfigHome('dsh-br-preferred-')
+    writeFileSync(join(profileDir, 'package.json'), '{ broken\n')
+    const newer = addBackup(root, home, '.dsh-backup-manual-20261215-100000', {
+      createdAt: '2026-12-15T10:00:00.000Z',
+      files: { 'profiles/web/package.json': pkgWith('from-newer') },
+    })
+    const chosen = addBackup(root, home, '.dsh-backup-manual-20261214-100000', {
+      createdAt: '2026-12-14T10:00:00.000Z',
+      files: { 'profiles/web/package.json': pkgWith('from-chosen') },
+    })
+    const summary = await repairDshConfig({
+      home,
+      profile: 'web',
+      validateYaml: ACCEPT_ALL,
+      archiveDir: join(root, 'archive'),
+      preferredBackupDir: chosen,
+    })
+    const item = itemOf(summary, 'package-json')
+    expect(item?.status).toBe('restored')
+    expect(item?.backupUsed).toBe(chosen)
+    const restored = readFileSync(join(profileDir, 'package.json'), 'utf8')
+    expect(restored).toContain('from-chosen')
+    expect(restored).not.toContain('from-newer')
+    expect(newer).not.toBe(chosen)
+  })
+
+  it('指定备份不存在 → 追加警告并回退到可用备份', async () => {
+    const { root, home, profileDir } = makeConfigHome('dsh-br-preferred-missing-')
+    writeFileSync(join(profileDir, 'package.json'), '{ broken\n')
+    const valid = addBackup(root, home, '.dsh-backup-manual-20261215-100000', {
+      files: { 'profiles/web/package.json': pkgWith('from-only') },
+    })
+    const summary = await repairDshConfig({
+      home,
+      profile: 'web',
+      validateYaml: ACCEPT_ALL,
+      archiveDir: join(root, 'archive'),
+      preferredBackupDir: join(root, 'no-such-backup'),
+    })
+    expect(summary.warnings.some((w) => w.includes('指定的恢复来源备份不可用'))).toBe(true)
+    expect(itemOf(summary, 'package-json')?.backupUsed).toBe(valid)
+    expect(readFileSync(join(profileDir, 'package.json'), 'utf8')).toContain('from-only')
+  })
+})
+
+/* -------------------------------------------------------------------------- */
 /* repairDshConfig：只读诊断（apply:false）与真实 YAML 运行时                   */
 /* -------------------------------------------------------------------------- */
 
@@ -842,6 +897,34 @@ describe('backupAndRepairDshData（一键备份与修复）', () => {
       'config',
       'done',
     ])
+  })
+
+  it('restoreFromBackupDir（v3.2.1）：结果带 sourceBackupDir，配置恢复优先用指定备份', async () => {
+    const { root, home, profileDir } = makeConfigHome('dsh-br-source-', { patch: 'BROKEN patch\n' })
+    const chosen = addBackup(root, home, '.dsh-backup-manual-20261214-100000', {
+      createdAt: '2026-12-14T10:00:00.000Z',
+      files: { 'profiles/web/cordis.patch.yml': '- id: from-chosen\n  config: {}\n' },
+    })
+    addBackup(root, home, '.dsh-backup-manual-20261215-100000', {
+      createdAt: '2026-12-15T10:00:00.000Z',
+      files: { 'profiles/web/cordis.patch.yml': '- id: from-newer\n  config: {}\n' },
+    })
+    const result = await backupAndRepairDshData({
+      home,
+      profile: 'web',
+      sessionRuntime: isolatedRuntime(),
+      validateYaml: brokenYaml(),
+      ensureBridge: false,
+      restoreFromBackupDir: chosen,
+      now: new Date(2026, 11, 15, 11, 0, 0),
+    })
+    expect(result.sourceBackupDir).toBe(chosen)
+    expect(result.backupDir).not.toBe(chosen)
+    expect(itemOf(result.config as ConfigRepairSummary, 'patch')?.backupUsed).toBe(chosen)
+    const patchNow = readFileSync(join(profileDir, 'cordis.patch.yml'), 'utf8')
+    expect(patchNow).toContain('from-chosen')
+    expect(patchNow).not.toContain('from-newer')
+    expect(root).toBeTruthy()
   })
 
   it('同一秒重复点击 → 生成新的手动备份（-2），旧备份不被覆盖且仍是修复前原件', async () => {

@@ -32,8 +32,8 @@ An Obsidian **desktop** plugin that runs, connects and manages [DeepSeek Harness
 - **Active-note editing & native @ menu** — the plugin watches the note open in Obsidian and gives DSH its path and size as context, so you can ask it to edit the article directly; typing `@` in DSH lists the current and open Obsidian notes, and typing keywords searches text notes across the vault to insert a native file mention. You can also use the command palette to insert an `@"absolute path"` mention. A session-scoped write grant lets DSH edit the vault, and the body is read by DSH only when needed.
 - **Shortcut passthrough & self-healing** — Obsidian global shortcuts still work inside the panel, and the bridge plus launch credential are refreshed automatically after DSH or plugin updates.
 - **Multi-profile coexistence & data isolation** — bind the panel to another DSH profile (e.g. `test`) or set a separate `DSH_HOME`; an isolated data directory keeps sessions, storages, profiles and installed plugins away from the default instance.
-- **Version-aware updates, official packages only** — install/reinstall targets the tested upper bound (3.2.0: DSH 0.3.0-rc.2); updates follow the channel you pick (stable / pushed rc & beta / alpha), the compatibility note follows the verified range, and same-named third-party npm packages are never mistaken for DSH.
-- **Durable backup & repair** — one click creates a full manual backup that automatic rotation never overwrites, then checks and repairs chat history and config (patch/bridge entry, profile manifests, workspace index) and restarts the service; older-format sessions are left for DSH to migrate.
+- **Version-aware updates, official packages only** — install/reinstall targets the tested upper bound (3.2.1: DSH 0.3.0-rc.2); updates follow the channel you pick (stable / pushed rc & beta / alpha), the compatibility note follows the verified range, and same-named third-party npm packages are never mistaken for DSH.
+- **Durable backup & repair, now two separate actions** — **One-click backup** copies chat history, plugins and config into a manual backup that automatic rotation never overwrites; **Repair from backup** takes a backup directory you enter or pick and uses it as the restore source while repairing chat history and config (a safety backup is made first); older-format sessions are left for DSH to migrate.
 - **Stop DSH processes** — explicitly stop only the DSH on the current port or every DSH process on this machine (desktop/external instances included), and keep it stopped; the panel shows "stopped manually" until you wake it or restart the service. Unrelated Node processes are never touched.
 - **Silent compatibility verdict** — version, live-bridge check and a read-only seam self-check above the verified upper bound are shown as plain text in the status row and settings, never as a dialog.
 - **Custom endpoint & native HTTPS** — point the plugin at the local address DSH is bound to (IPv4/IPv6, optionally https via `--tls-cert/--tls-key`); details in Key settings.
@@ -71,7 +71,8 @@ An Obsidian **desktop** plugin that runs, connects and manages [DeepSeek Harness
 | One-click install DSH | button | Prepares matching Node → dependencies → clone (live percentage) → install (progress bar) → configure; installs the tested upper-bound DSH CLI (`@deepseek-ai/dsh@0.3.0-rc.2` in 3.2.0); the clone URL can switch to a proxy mirror |
 | DSH updates | official release | Auto-check at most once per 24h by default on the channel: stable only / follow official releases (rc & beta) / include alpha; a version is offered only after it appears as a GitHub release of the official repo, so a prerelease that npm receives first (`next` tag) is not pushed; if the release query is unreachable the npm-based check is used as a fallback; manual check and a custom mirror URL live on the same row, and it never installs silently. Install/reinstall remains pinned to the tested upper bound; this row updates to newer releases |
 | Current compatibility | row | Detected version and verdict (supported ✓ / known-incompatible ✗ / older or newer than verified ⚠ / bridge missing / unverifiable) with "re-check now"; text only, no dialogs |
-| Backup & repair (chat history + config) | button | One click creates a durable manual full backup (never rotated/overwritten), stops the service briefly, checks and repairs chat history and config, then restarts; older-format sessions are left for DSH to migrate |
+| One-click backup | button | Creates a durable manual full backup (chat history, attachments, skills, plugins, config; never rotated/overwritten). The service stops briefly for a consistent snapshot and restarts afterwards. It only copies data |
+| Repair from backup | button + input | Enter or pick an existing backup directory; it becomes the preferred restore source for corrupt/missing config while chat history is repaired in place. A safety backup of the current state is created first; older-format sessions are left for DSH to migrate |
 | Stop DSH processes (stay stopped) | button | Explicitly stop DSH and keep it stopped: current port only (DSH identity checked) or all DSH processes (desktop/external included, unrelated Node processes excluded); confirmation first, wake/restart required to resume |
 | Plugin info | row | Plugin version, in-app changelog and DSH compatibility modals, "check plugin updates", GitHub repo; the DSH changelog link opens its Releases page |
 | Bottom padding | 20px | Empty space below the panel (0–30px) when the Obsidian status bar covers it |
@@ -100,7 +101,7 @@ An Obsidian **desktop** plugin that runs, connects and manages [DeepSeek Harness
 | Service won't start or DSH errors about Node after an update | The installed Node is older than the target DSH's `engines.node` (0.3.0 requires Node `^24.22.3 || >=26.13.1`) | Run **One-click install/configure DSH** or **Clean reinstall**; it prepares a matching portable Node automatically (no separate Node button) |
 | `EADDRINUSE` / port 3080 taken | A stale DSH process holds the port | Settings → Quick actions → Restart DSH service |
 | "Bridge not ready, sent directly instead" | Bridge script not yet injected into the panel | Restart service (after a plugin update, fully restart Obsidian first) |
-| Chat history missing or a session won't open after a DSH upgrade | Session format drift between DSH versions | Settings → Quick actions → **Backup & repair (chat history + config)**; it makes a durable backup first, then repairs sessions and config; older-format sessions are left for DSH to migrate when opened |
+| Chat history missing or a session won't open after a DSH upgrade | Session format drift between DSH versions | Settings → Quick actions → **One-click backup**, then **Repair from backup** (pick the backup you just created); older-format sessions are left for DSH to migrate when opened |
 | `dsh web authentication required` after upgrading or restarting DSH | The launch token is generated per process and the cached one is stale | Restart service; the panel reloads with the new credential |
 | Panel unavailable after upgrading DSH to a version newer than the plugin's verified range | The plugin has not been adapted to that DSH release yet (e.g. 0.2.2 moved index authorization to a Fetch request) | The unavailable page offers **Fall back to adapted DSH** — confirm and it installs the verified version and restarts the service; `dsh web authentication required` in the iframe is the usual symptom. "Open DSH in browser" keeps working until you do |
 | DSH can read a referenced note but writing fails (`FS_SANDBOX_DENIED`) | The vault is outside the DSH session workspace and write access is off | Turn on **Allow DSH to write this vault** (or set the working directory/vault workspace), or use DSH's native approval; restart the session if needed |
@@ -177,8 +178,8 @@ Thanks to [@chichilatte](https://github.com/chichilatte) for diagnosing and fixi
 - **当前笔记关联与原生 @ 菜单**：面板打开时监视 Obsidian 当前笔记，把路径/字数作为对话上下文（不传正文），可直接要求「改一下这篇文章」；在 DSH 输入框输入 `@` 会列出 Obsidian 当前笔记与已打开笔记，继续输入关键词可搜索 Vault 内文本笔记并插入文件引用；也可用命令面板「引用当前笔记（@ 到 DSH）」填入 `@"绝对路径"`；可授予当前会话 Vault 写入权限，由 DSH 工具直接改文件。
 - **快捷键透传与自愈**：面板内仍响应 Obsidian 全局快捷键；DSH 或插件更新后自动重写桥接、按新凭证重载面板。
 - **多 Profile 共存 + 独立数据目录**：面板可绑定另一个 profile（如 test），或设置独立 `DSH_HOME`，让 sessions、storages、profiles 与已装插件与默认实例隔离。
-- **重装钉住实测上界、只认官方包**：一键安装/重装固定安装实测适配版本（3.2.0 为 DSH 0.3.0-rc.2）；更新通道可选（仅正式版 / 跟随主推 rc & beta / 含 alpha），第三方同名 npm 包不会被当成本体。
-- **一键备份与修复**：先创建永不被自动轮换覆盖的持久全量备份，再修复聊天记录与配置（补丁/桥接条目、profile 清单、工作区索引）并重启服务；格式更旧的会话留给 DSH 自行迁移。
+- **重装钉住实测上界、只认官方包**：一键安装/重装固定安装实测适配版本（3.2.1 为 DSH 0.3.0-rc.2）；更新通道可选（仅正式版 / 跟随主推 rc & beta / 含 alpha），第三方同名 npm 包不会被当成本体。
+- **备份与修复拆成两步**：「一键备份」把聊天记录、插件与配置复制成持久全量备份（永不被自动轮换覆盖）；「从备份修复」填入或从列表选择一份已有备份，以它作为恢复来源修复聊天记录与配置（修复前先为当前状态留保险备份）；格式更旧的会话留给 DSH 自行迁移。
 - **结束 DSH 进程**：可只结束当前端口的 DSH，或本机全部 DSH 进程（含桌面版/外部实例），结束后保持停止；面板显示「已手动结束」，点「唤醒干活」或设置页「重启服务」才恢复；不会误杀无关 Node 进程。
 - **适配判定静默呈现**：版本、桥接是否真正生效，以及高于上界时的只读触点自检，结论只写在状态横幅与设置页文字里，不弹窗。
 - **自定义服务地址与原生 HTTPS**：可对齐 DSH 绑定的本机地址（IPv4/IPv6，经 `--tls-cert/--tls-key` 启用 https），详见「主要设置」。
@@ -213,10 +214,11 @@ Thanks to [@chichilatte](https://github.com/chichilatte) for diagnosing and fixi
 | 离线自动启动 / 进程独立常驻 | 开 / 开 | 服务运行按「启动行为 → 启动命令 → 服务端点与远程访问」排列，启动行为置顶：打开面板时端点无服务则拉起；关闭自动启动后，仍可点面板「唤醒干活」或「重启 DSH 服务」启动一次；常驻开启时 Obsidian 退出后 DSH 继续运行。两项对当前服务即时生效，不重启、不打断任务 |
 | 启动等待时间 | 300 秒 | 启动/重启服务时等待端口就绪的上限（60–600 秒）；首次启动可能需要 1–2 分钟；只影响等待端口，不改变面板加载预算 |
 | 启动命令 / 工作目录 | 空 | 留空＝由插件按上面的地址/端口/协议生成命令；填入则保留你的参数，插件只补缺失的 `--host` / `--tls-cert` / `--tls-key`（已有同名参数以命令为准）。一键安装用全局 CLI 时工作目录取 Vault 根（全新数据目录的默认工作区即 Vault）；原生 @ 菜单会列出当前/已打开笔记并搜索全库，不受 DSH 当前工作区限制（「引用当前笔记」命令与 `@"绝对路径"` 同样可用）；仓库形态仍用仓库目录 |
-| 一键安装 DSH 本体 | 按钮 | 先准备匹配 Node → 装依赖 → 克隆（实时百分比）→ 装依赖（进度条）→ 自动配置；装完钉住实测适配上界（3.2.0 为 DSH 0.3.0-rc.2）的全局 CLI；克隆地址可换代理镜像 |
+| 一键安装 DSH 本体 | 按钮 | 先准备匹配 Node → 装依赖 → 克隆（实时百分比）→ 装依赖（进度条）→ 自动配置；装完钉住实测适配上界（3.2.1 为 DSH 0.3.0-rc.2）的全局 CLI；克隆地址可换代理镜像 |
 | DSH 更新 | 跟随官方发布 | 启动后自动检查（默认 24 小时至多一次）+ 通道：仅正式版 / 跟随官方发布（含 rc、beta）/ 含 alpha；只有官方 GitHub 仓库已发布为 release 的版本才会被提示——npm 抢先收到预发布（`next` 标签）不推送；官方 release 查询不通时回退按 npm 判定，同行可手动检查、自定义更新镜像，绝不静默安装。安装/重装固定钉住实测上界，更新通道用于升级到更新的正式/预发布版本 |
 | 当前适配状态 | 行 | 显示版本与判定（已适配 ✓ / 已知不兼容 ✗ / 旧版或新版本 ⚠ / 桥接未生效 / 版本未能核验），同行可「重新检查」；只呈现文字，不弹窗 |
-| 备份与修复（聊天记录 + 配置） | 按钮 | 先创建永不被自动轮换/覆盖的持久手动全量备份，短暂停服后检查并修复聊天记录与配置，再重启服务；格式更旧的会话留给 DSH 自行迁移 |
+| 一键备份 | 按钮 | 创建持久手动全量备份（聊天记录、附件、技能、插件与配置，永不被自动轮换/覆盖）；备份时短暂停服保证快照一致，完成后自动重启；只复制数据 |
+| 从备份修复 | 按钮 + 输入框 | 填入或从列表选择已有备份目录，以它作为恢复来源修复聊天记录与配置（损坏/缺失的配置优先用它）；修复前先为当前状态新建保险备份；格式更旧的会话留给 DSH 自行迁移 |
 | 结束 DSH 进程（保持停止） | 按钮 | 显式结束 DSH 并保持停止：可选仅当前端口（DSH 身份校验）或本机全部 DSH（含桌面版/外部实例，不误杀无关 Node）；操作前确认，点唤醒/重启才恢复 |
 | 插件信息 | 行 | 插件版本、内置更新日志与 DSH 适配说明弹窗、「检查插件更新」、GitHub 主页；DSH 更新日志指向其 Releases 页 |
 | 底部垫高 | 20px | 状态栏遮挡面板底部时留白（0–30px） |
@@ -245,7 +247,7 @@ Thanks to [@chichilatte](https://github.com/chichilatte) for diagnosing and fixi
 | 更新后服务起不来，或 DSH 报 Node 版本错误 | 已装 Node 低于目标 DSH 的 `engines.node`（0.3.0 要求 `^24.22.3 || >=26.13.1`） | 运行「一键配置 DSH」或「卸载并重装 DSH」；同一键流程会自动准备匹配的便携 Node（无单独 Node 按钮） |
 | `EADDRINUSE` / 端口 3080 被占用 | 残留 DSH 进程占着端口 | 设置 →「快捷功能」→「重启 DSH 服务」 |
 |「桥接未就绪，改为直接发送」 | 桥接脚本尚未注入面板 | 设置 →「快捷功能」→「重启 DSH 服务」（插件更新后先彻底重启 Obsidian） |
-| DSH 升级后聊天记录缺失 / 某个会话打不开 | DSH 各版本间会话格式漂移 | 设置 →「快捷功能」→「备份与修复（聊天记录 + 配置）」；先持久备份再修会话与配置；格式更旧的会话直接打开由 DSH 自行迁移 |
+| DSH 升级后聊天记录缺失 / 某个会话打不开 | DSH 各版本间会话格式漂移 | 设置 →「快捷功能」→ 先「一键备份」，再「从备份修复」（选择刚生成的备份目录）；格式更旧的会话直接打开由 DSH 自行迁移 |
 | 升级/重启后 `dsh web authentication required` | 启动 token 每进程重新生成，缓存的是旧凭证 |「重启服务」，面板会按新凭证重载 |
 | DSH 升级到插件尚未适配的新版本后内嵌面板不可用（iframe 里是 `dsh web authentication required`） | 插件的嵌入适配还没跟上该版本（如 0.2.2 把首页鉴权改成了 Fetch 请求） | 不可用页面上有「回退到适配版本 DSH」：确认后自动安装已验证版本并重启服务；期间可先用「在浏览器打开 DSH」 |
 | DSH 能读当前笔记但写入失败（`FS_SANDBOX_DENIED`） | Vault 不在 DSH 会话工作区内，且未开启写入授权 | 打开「允许 DSH 写入当前 Vault」（或把工作目录/Vault 设为工作区），也可使用 DSH 原生审批；必要时重启会话 |

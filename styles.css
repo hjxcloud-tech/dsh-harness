@@ -871,6 +871,43 @@ a.dsh-changelog-link:hover,
   line-height: 1.55;
 }
 
+/* v3.3.0「从备份修复」：检测到的备份列表（点击整行回填目录） */
+.dsh-backup-list {
+  margin: 6px 0 4px;
+  max-height: 190px;
+  overflow-y: auto;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m, 8px);
+  background: var(--background-primary);
+}
+.dsh-backup-pick {
+  padding: 8px 10px;
+  cursor: pointer;
+  border-top: 1px solid var(--background-modifier-border);
+}
+.dsh-backup-pick:first-child {
+  border-top: none;
+}
+.dsh-backup-pick:hover {
+  background: var(--background-modifier-hover);
+}
+.dsh-backup-pick.is-selected {
+  background: var(--background-modifier-hover);
+  box-shadow: inset 2px 0 0 var(--interactive-accent);
+}
+.dsh-backup-name {
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  line-height: 1.4;
+  word-break: break-all;
+}
+.dsh-backup-meta {
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.4;
+}
+
 /* 进度弹窗：当前动作、百分比 + 已用时、失败原因与提示 */
 .dsh-progress-current {
   min-height: 1.5em;

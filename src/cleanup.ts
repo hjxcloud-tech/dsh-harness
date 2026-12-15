@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- Node builtin APIs (fs/path/child_process) are fully typed by the local tsconfig; the review scanner runs without Node type declarations and flags them as any. */
 import { execFile } from 'node:child_process'
 import { copyFile, lstat, mkdir, readdir, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises'
-import { existsSync, readFileSync, readdirSync, type Dirent, type Stats } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync, type Dirent, type Stats } from 'node:fs'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { hasBin as hasBinInEnv, refreshedEnv } from './exec-env'
 import { t } from './i18n'
@@ -430,6 +430,73 @@ export async function findLatestBackup(
 ): Promise<BackupDirInfo | null> {
   const all = await listDshBackups(home, { extraDirs: opts.extraDirs })
   return all.find((info) => (opts.accept === undefined ? true : opts.accept(info))) ?? null
+}
+
+/** 备份目录探针结果（「从备份修复」输入框的本地校验；只读，不写盘）。 */
+export interface BackupDirProbe {
+  ok: boolean
+  /** 失败原因代码（UI 按键映射文案）。 */
+  reason?: 'empty' | 'missing' | 'notDir' | 'emptyDir' | 'notBackup'
+  /** 解析后的绝对路径（输入非空时总会有值）。 */
+  dir: string
+  /** 可读的 manifest（null＝不是本插件的全量备份）。 */
+  manifest: CleanupBackupManifest | null
+  /** true＝manifest 可读，可用于配置恢复。 */
+  usableForConfig: boolean
+  /** true＝目录含 sessions/profiles 等备份条目，可用于聊天记录修复参考。 */
+  usableForSessions: boolean
+  /** 目录里实际存在的备份条目名（sessions、profiles…）。 */
+  entries: string[]
+}
+
+/**
+ * 检查用户填写的备份目录（v3.2.1「从备份修复」用）：
+ * 必须存在、是目录、含本插件的备份条目（sessions/profiles 等）；manifest 是否可读决定能否恢复配置。
+ * 纯本地判断，不读大文件；返回的 `dir` 已 resolve，便于直接回填输入框。
+ */
+export function probeBackupDir(raw: string): BackupDirProbe {
+  const input = String(raw ?? '').trim()
+  const empty: BackupDirProbe = {
+    ok: false,
+    reason: 'empty',
+    dir: '',
+    manifest: null,
+    usableForConfig: false,
+    usableForSessions: false,
+    entries: [],
+  }
+  if (input === '') return empty
+  const dir = resolve(input)
+  const fail = (reason: BackupDirProbe['reason'], manifest: CleanupBackupManifest | null = null, entries: string[] = []): BackupDirProbe => ({
+    ok: false,
+    reason,
+    dir,
+    manifest,
+    usableForConfig: false,
+    usableForSessions: false,
+    entries,
+  })
+  if (!existsSync(dir)) return fail('missing')
+  let isDir = false
+  try {
+    isDir = statSync(dir).isDirectory()
+  } catch {
+    return fail('missing')
+  }
+  if (!isDir) return fail('notDir')
+  let names: string[] = []
+  try {
+    names = readdirSync(dir)
+  } catch {
+    names = []
+  }
+  const entries = CLEANUP_KEEP_ITEMS.filter((name) => names.includes(name))
+  const manifest = readCleanupManifest(dir)
+  const usableForConfig = manifest !== null && typeof manifest.dshHome === 'string' && manifest.dshHome !== ''
+  const usableForSessions = entries.includes('sessions') || entries.includes('profiles')
+  if (entries.length === 0) return fail('emptyDir', manifest)
+  if (!usableForConfig && !usableForSessions) return fail('notBackup', manifest, entries)
+  return { ok: true, dir, manifest, usableForConfig, usableForSessions, entries }
 }
 
 /** 同一秒重复备份时分配唯一目录：`<base>` 已存在则依次尝试 `<base>-2`、`<base>-3`…（绝不覆盖旧备份）。 */

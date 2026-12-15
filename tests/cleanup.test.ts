@@ -17,6 +17,7 @@ import {
   formatBytes,
   isProtectedBackup,
   listDshBackups,
+  probeBackupDir,
   pruneOldBackups,
   readCleanupManifest,
   restoreDshData,
@@ -515,5 +516,52 @@ describe('listDshBackups / findLatestBackup（按时间倒序，识别手动/自
     expect(list.map((b) => b.dir)).toContain(r.backupDir)
     expect((await findLatestBackup(home, { extraDirs: [custom] }))?.dir).toBe(r.backupDir)
     expect(root).toBeTruthy()
+  })
+})
+
+describe('probeBackupDir（v3.2.1「从备份修复」目录校验）', () => {
+  it('合法手动备份 → ok，可恢复配置与聊天记录；dir 已 resolve', async () => {
+    const { home } = makeFullDshHome('dsh-probe-ok-')
+    const manual = await backupManualDshData(home, { now: new Date(2026, 11, 15, 10, 0, 0) })
+    const probe = probeBackupDir(`  ${manual.backupDir}  `)
+    expect(probe.ok).toBe(true)
+    expect(probe.dir).toBe(manual.backupDir)
+    expect(probe.reason).toBeUndefined()
+    expect(probe.usableForConfig).toBe(true)
+    expect(probe.usableForSessions).toBe(true)
+    expect(probe.entries).toContain('sessions')
+    expect(probe.manifest?.dshHome).toBe(home)
+  })
+
+  it('空输入 / 不存在 / 不是目录 / 空目录 → 各自可分类原因', () => {
+    expect(probeBackupDir('   ').reason).toBe('empty')
+    expect(probeBackupDir(join(tempDir('dsh-probe-missing-'), 'nope')).reason).toBe('missing')
+    const fileDir = tempDir('dsh-probe-file-')
+    const file = join(fileDir, 'a.txt')
+    writeFileSync(file, 'x')
+    expect(probeBackupDir(file).reason).toBe('notDir')
+    expect(probeBackupDir(tempDir('dsh-probe-empty-')).reason).toBe('emptyDir')
+  })
+
+  it('只有 sessions 的旧版备份 → 可用于聊天记录参考，但不能恢复配置', () => {
+    const root = tempDir('dsh-probe-legacy-')
+    const dir = join(root, '.dsh-backup-20261213-100000')
+    mkdirSync(join(dir, 'sessions-20261213-100000'), { recursive: true })
+    // 旧版形态：顶层直接放 sessions/ 才能被 probe 认作备份条目
+    mkdirSync(join(dir, 'sessions'), { recursive: true })
+    const probe = probeBackupDir(dir)
+    expect(probe.ok).toBe(true)
+    expect(probe.usableForConfig).toBe(false)
+    expect(probe.usableForSessions).toBe(true)
+    expect(probe.manifest).toBeNull()
+  })
+
+  it('只有非会话类条目（如 skills）→ 不像备份，拒绝', () => {
+    const dir = tempDir('dsh-probe-notbackup-')
+    mkdirSync(join(dir, 'skills'), { recursive: true })
+    const probe = probeBackupDir(dir)
+    expect(probe.ok).toBe(false)
+    expect(probe.reason).toBe('notBackup')
+    expect(probe.entries).toEqual(['skills'])
   })
 })

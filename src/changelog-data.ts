@@ -11,6 +11,19 @@ export interface ChangelogEntry {
 
 export const PLUGIN_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.2.1',
+    items: [
+      [
+        '**备份与修复拆成两个独立功能**：「一键备份」只创建持久全量备份；「从备份修复」由用户填入或从列表选择已有备份，并以它作为恢复来源修复聊天记录与配置',
+        '**Backup and repair are now two separate actions**: “One-click backup” only creates a durable full backup; “Repair from backup” takes a backup you enter or pick and uses it as the restore source for chat history and config repair',
+      ],
+      [
+        '**从备份修复会先留保险备份**：修复前为当前状态新建一份手动持久备份；损坏/缺失的配置优先从所选备份恢复，其它历史备份仅作后备',
+        '**Repair from backup keeps a safety copy first**: a new durable manual backup of the current state is created before anything is repaired; corrupt or missing config prefers the chosen backup and only falls back to other backups',
+      ],
+    ],
+  },
+  {
     version: '3.2.0',
     items: [
       [
