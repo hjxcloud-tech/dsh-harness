@@ -16,10 +16,24 @@ export class InstallProgressModal extends Modal {
   private readonly rows = new Map<string, { row: HTMLElement; mark: HTMLElement }>()
   private bar!: HTMLElement
   private pctText!: HTMLElement
+  private elapsedEl!: HTMLElement
+  private currentEl!: HTMLElement
+  private failEl!: HTMLElement
+  private hintEl!: HTMLElement
   private lastPercent = -1
   private finished = false
+  private startedAt = 0
+  private tickId: number | null = null
 
-  constructor(app: App) {
+  constructor(
+    app: App,
+    private readonly opts: {
+      /** 自定义阶段列表（如卸载重装）；缺省为一次安装的 7 步。 */
+      steps?: Array<[string, string]>
+      /** reinstall：按重装阶段文案/百分比映射，而不是安装阶段。 */
+      mode?: 'install' | 'reinstall'
+    } = {},
+  ) {
     super(app)
   }
 
@@ -30,16 +44,17 @@ export class InstallProgressModal extends Modal {
 
     contentEl.createEl('h3', { text: t('modal.installProgressTitle') })
     contentEl.createEl('p', { cls: 'dsh-detail', text: t('modal.installProgressDesc') })
+    this.currentEl = contentEl.createDiv({ cls: 'dsh-progress-current', text: t('modal.installProgressIdle') })
 
     // 步骤清单（顺序与 installDsh 阶段一致）
-    const order: Array<[string, string]> = [
-      ['git', t('view.install.git')],
-      ['node', t('view.install.node')],
-      ['pnpm', t('view.install.pnpm')],
-      ['clone', t('install.downloading')],
-      ['deps', t('install.depsInstalling')],
-      ['build', t('install.buildStep')],
-      ['cli', t('install.cliInstalling')],
+    const order: Array<[string, string]> = this.opts.steps ?? [
+      ['git', t('install.step.git')],
+      ['node', t('install.step.node')],
+      ['pnpm', t('install.step.pnpm')],
+      ['clone', t('install.step.clone')],
+      ['deps', t('install.step.deps')],
+      ['build', t('install.step.build')],
+      ['cli', t('install.step.cli')],
     ]
     const list = contentEl.createDiv({ cls: 'dsh-install-steps' })
     for (const [key, label] of order) {
@@ -52,7 +67,14 @@ export class InstallProgressModal extends Modal {
     // 进度条
     const barBox = contentEl.createDiv({ cls: 'dsh-progress' })
     this.bar = barBox.createDiv({ cls: 'dsh-progress-bar' })
-    this.pctText = barBox.createDiv({ cls: 'dsh-progress-text', text: '0%' })
+    const meta = contentEl.createDiv({ cls: 'dsh-progress-meta' })
+    this.pctText = meta.createSpan({ cls: 'dsh-progress-text', text: '0%' })
+    this.elapsedEl = meta.createSpan({ cls: 'dsh-progress-elapsed', text: t('modal.elapsed', { sec: '0' }) })
+    this.hintEl = contentEl.createEl('p', { cls: 'dsh-modal-hint', text: t('modal.installProgressHint') })
+    this.failEl = contentEl.createEl('p', { cls: 'dsh-modal-fail', text: '' })
+    this.failEl.hide()
+    this.startedAt = Date.now()
+    this.tick()
 
     // 打开即预检依赖：已具备的步骤直接打勾 ✓
     const deps = checkDeps()
@@ -62,52 +84,101 @@ export class InstallProgressModal extends Modal {
   }
 
   onClose(): void {
+    this.stopTick()
     this.contentEl.empty()
+  }
+
+  /** 每秒刷新「已用时」；关闭窗口或完成时停止（后台安装本身不受影响）。 */
+  private tick(): void {
+    if (this.elapsedEl === undefined) return
+    const sec = Math.max(0, Math.floor((Date.now() - this.startedAt) / 1000))
+    this.elapsedEl.textContent = t('modal.elapsed', { sec: String(sec) })
+    this.tickId = window.setTimeout(() => this.tick(), 1000)
+  }
+
+  private stopTick(): void {
+    if (this.tickId !== null) {
+      window.clearTimeout(this.tickId)
+      this.tickId = null
+    }
   }
 
   /** 安装进度回调（installDsh onStep 的包装）：按 percent 定位阶段并更新。 */
   update(percent: number, stepText: string): void {
     if (this.finished) return
     const pct = Math.max(0, Math.min(100, Math.round(percent ?? 0)))
+    if (stepText !== '') this.currentEl.textContent = stepText
     if (pct !== this.lastPercent) {
       this.lastPercent = pct
       // 商店审核规则禁静态 style 赋值：进度条宽度用 setCssProps（Obsidian 官方 API）
       this.bar.setCssProps({ width: `${pct}%` })
       this.pctText.textContent = `${pct}%`
     }
-    // 按 percent 区间映射阶段（与 installDsh 的 onStep 调用顺序一致）
-    if (pct > 0 && pct < 30) {
-      this.activateByDepName(stepText) // 依赖阶段：8/16/24 → git/node/pnpm（按文本里的依赖名）
-    } else if (pct >= 30 && pct < 65) {
-      this.activate('clone')
-    } else if (pct >= 65 && pct < 75) {
-      this.activate('deps')
-    } else if (pct >= 75 && pct < 92) {
-      this.activate('build')
-    } else if (pct >= 92 && pct < 100) {
-      this.activate('cli')
-    } else if (pct >= 100) {
+    // 优先按步骤文案定位（重装/安装的百分比映射不同）；文案缺失时再退回 percent 区间。
+    if (pct >= 100) {
       this.done()
+    } else if (this.opts.mode === 'reinstall') {
+      if (!this.activateByReinstallText(stepText)) {
+        if (pct < 20) this.activate('backup')
+        else if (pct < 35) this.activate('wipe')
+        else if (pct < 45) this.activate('cli')
+        else if (pct < 90) this.activate('install')
+        else this.activate('verify')
+      }
+    } else if (!this.activateByStepText(stepText)) {
+      if (pct > 0 && pct < 30) {
+      this.activateByDepName(stepText) // 依赖阶段：8/16/24 → git/node/pnpm（按文本里的依赖名）
+      } else if (pct >= 30 && pct < 65) {
+        this.activate('clone')
+      } else if (pct >= 65 && pct < 75) {
+        this.activate('deps')
+      } else if (pct >= 75 && pct < 92) {
+        this.activate('build')
+      } else if (pct >= 92) {
+        this.activate('cli')
+      }
     }
   }
 
   /** 全部完成：剩余步骤打勾。 */
   done(): void {
     this.finished = true
+    this.stopTick()
+    if (this.currentEl !== undefined) this.currentEl.textContent = t('modal.installProgressDone')
+    if (this.hintEl !== undefined) this.hintEl.textContent = t('modal.installProgressDoneHint')
     for (const key of this.rows.keys()) this.markDone(key, true)
     this.bar.setCssProps({ width: '100%' })
     this.pctText.textContent = '100%'
   }
 
-  /** 失败：当前阶段打叉（其余保持现状，用户可重试）。 */
-  fail(): void {
+  /** 失败：当前阶段打叉（未开始步骤保持 ○，用户可重试）；可选传入失败原因。 */
+  fail(reason?: string): void {
     this.finished = true
-    for (const { mark } of this.rows.values()) {
-      if (mark.textContent === '●' || mark.textContent === '○') {
+    this.stopTick()
+    let marked = false
+    for (const { mark, row } of this.rows.values()) {
+      if (mark.textContent === '●') {
         mark.textContent = '✗'
         mark.addClass('dsh-install-mark-fail')
+        row.addClass('dsh-install-step-fail')
+        marked = true
       }
     }
+    if (!marked) {
+      for (const { mark, row } of this.rows.values()) {
+        if (mark.textContent === '○') {
+          mark.textContent = '✗'
+          mark.addClass('dsh-install-mark-fail')
+          row.addClass('dsh-install-step-fail')
+          break
+        }
+      }
+    }
+    if (this.failEl !== undefined) {
+      this.failEl.setText(reason !== undefined && reason !== '' ? reason : t('modal.installProgressFail'))
+      this.failEl.show()
+    }
+    if (this.hintEl !== undefined) this.hintEl.textContent = t('modal.installProgressFailHint')
   }
 
   private markDone(key: string, ok: boolean): void {
@@ -141,6 +212,32 @@ export class InstallProgressModal extends Modal {
     if (lower.includes('git')) this.activate('git')
     else if (lower.includes('node')) this.activate('node')
     else if (lower.includes('pnpm')) this.activate('pnpm')
+  }
+
+  /** 按 onStep 文案识别阶段（安装/重装/更新三套百分比映射不同，文案更可靠）。 */
+  private activateByStepText(stepText: string): boolean {
+    const s = String(stepText ?? '').toLowerCase()
+    if (s === '') return false
+    if (/node(\.js)?|nodejs|便携\s*node|portable\s*node/.test(s)) { this.activate('node'); return true }
+    if (/\bgit\b/.test(s)) { this.activate('git'); return true }
+    if (/\bpnpm\b/.test(s)) { this.activate('pnpm'); return true }
+    if (/全局\s*cli|global\s*cli|\bcli\b|命令行/.test(s)) { this.activate('cli'); return true }
+    if (/构建|\bbuild\b/.test(s)) { this.activate('build'); return true }
+    if (/依赖|dependenc/.test(s)) { this.activate('deps'); return true }
+    if (/克隆|clone|下载|download|镜像|mirror/.test(s)) { this.activate('clone'); return true }
+    return false
+  }
+
+  /** 卸载重装阶段映射：只识别外层阶段文案；内层安装步骤（Node/依赖/构建/CLI）统一归入「重新安装」。 */
+  private activateByReinstallText(stepText: string): boolean {
+    const s = String(stepText ?? '').toLowerCase()
+    if (s === '') return false
+    if (/恢复|校验|verify|restore|boot/.test(s)) { this.activate('verify'); return true }
+    if (/全量备份|backing up|^备份/.test(s)) { this.activate('backup'); return true }
+    if (/卸载.*(文件|插件)|wipe|清理|uninstalling dsh files|files.*plugin|plugin registrations/.test(s)) { this.activate('wipe'); return true }
+    if (/卸载全局|uninstall.*global/.test(s)) { this.activate('cli'); return true }
+    if (/重新下载|重新安装|re-download|reinstall/.test(s)) { this.activate('install'); return true }
+    return false
   }
 }
 

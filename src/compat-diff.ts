@@ -2,7 +2,7 @@
  * 只读触点自检（v2.8.8；用户机制定案：版本适配情况不得依赖人工发起检查）。
  *
  * 干什么：本机 DSH 高于实测上界时（`judgeDshCompat = 'untested-newer'` 且来源为已核验的全局官方包），
- * 插件开机后台自动对安装树跑一次触点扫描——把 `scripts/dsh-compat-diff.mjs` 的 28 项触点逐项数一遍
+ * 插件开机后台自动对安装树跑一次触点扫描——把 `scripts/dsh-compat-diff.mjs` 的 35 项触点逐项数一遍
  * 符号命中，与登记基线（`COMPAT_BASELINE_VERSION` 时抓的指纹）比对，结论**只追加**到设置页
  * 「当前适配状态」行与「DSH版本适配说明」弹窗文字。全程只读、静默：
  * - 不弹任何窗（v2.8.4 定案不破例，[[用户偏好]]第 22 条）；
@@ -23,9 +23,9 @@ import { globalDshManifestCandidates, readDshPackageIdentity } from './dsh-ident
 import { t } from './i18n'
 
 /** 指纹表所描述的版本——必须等于已登记实测上界（上界上推时同批重抓本表）。 */
-export const COMPAT_BASELINE_VERSION = '0.2.2-rc.5'
-/** 基线树 js/mjs/cjs 文件总数（2026-11-19 **全局安装树** 0.2.2-rc.5 实测扫描值：1306 文件 / 338 包，与 rc.3 同值）——「扫错树」护栏的依据。 */
-export const COMPAT_BASELINE_FILES = 1306
+export const COMPAT_BASELINE_VERSION = '0.3.0-rc.2'
+/** 基线树 js/mjs/cjs 文件总数（2026-12-15 **全局安装树** 0.3.0-rc.2 实测扫描值：1482 文件 / 388 包；嵌套 387 + 根 @deepseek-ai/dsh）——「扫错树」护栏的依据。 */
+export const COMPAT_BASELINE_FILES = 1482
 
 const SCANNED = ['.js', '.mjs', '.cjs']
 const MAX_FILE = 6 * 1024 * 1024
@@ -44,38 +44,49 @@ export interface SeamRow {
 
 /**
  * 触点指纹表（勿凭印象增删；id＋正则与 scripts/dsh-compat-diff.mjs 逐项锁定）。
- * `hits: 0` 的两行（embed token 注入变量、dsh-fix 工具名）是**实测事实**：这两个符号本就由
- * 插件/独立 npm 包注入，不在官方安装树里——基线零的触点只做「新出现」观察，永不算缺失。
+ * 2026-12-15 按 0.3.0-rc.2 实跑重抓：旧 0.2.x 的 `requestRejection` 已从上游移除（基线降为 0）；
+ * 新增 0.3.0 事件级适配器直接依赖的 7 个接缝（webserver/authorize、request、entry-url、upgrade、
+ * readResource、browserPeer、getOrigin）。`hits: 0` 的三行（requestRejection、embed token 注入变量、
+ * dsh-fix 工具名）是**实测事实**：要么已由上游删除、要么本就由插件/独立 npm 包注入，不在官方安装树里
+ * ——基线零的触点只做「新出现」观察，永不算缺失。
  */
 export const SEAM_BASELINE: readonly SeamRow[] = [
-  { id: 'webServer.tapIndex', re: /tapIndex/g, why: '桥接往 index.html 注入页面脚本的唯一入口', hits: 6, files: 2 },
-  { id: 'connection.requestRejection', re: /requestRejection/g, why: '嵌入认证适配器包裹的拒绝函数', hits: 7, files: 5 },
-  { id: 'connection.admit', re: /admit\((req|request)\)/g, why: '0.2.1 起 /api 与 WS 升级的直接鉴权门（不再经 requestRejection），桥接据此外包放行嵌入凭据', hits: 5, files: 1 },
-  { id: 'connection.authorizeIndex', re: /authorizeIndex/g, why: 'index 页鉴权（ob=1 直发放行；0.2.2 起由 Fetch 资源调用，命中 10→12）', hits: 12, files: 4 },
-  { id: 'connection.authenticatedUrl', re: /authenticatedUrl/g, why: '带 token 的启动 URL 生成', hits: 8, files: 3 },
+  { id: 'webServer.tapIndex', re: /tapIndex/g, why: '桥接往 index.html 注入页面脚本的唯一入口（0.3.0-rc.2：6/2→8/3）', hits: 8, files: 3 },
+  { id: 'connection.requestRejection', re: /requestRejection/g, why: '0.2.x 的拒绝函数包裹点；0.3.0-rc.2 已从上游移除（0/0），旧 0.2.x 分支仍保留，基线零只观察重现', hits: 0, files: 0 },
+  { id: 'connection.admit', re: /admit\((req|request)\)/g, why: '0.2.x /api 与 WS 升级的直接鉴权门；0.3.0-rc.2 只剩 HostConnectionService.admit 定义（1/1），桥接 V3 用它在事件层前做 Host 闸', hits: 1, files: 1 },
+  { id: 'connection.authorizeIndex', re: /authorizeIndex/g, why: '0.2.x index 页鉴权（ob=1 直发放行）；0.3.0-rc.2 只剩 token 插件内部（2/1），桥接 V3 改走 webserver/request + readResource', hits: 2, files: 1 },
+  { id: 'connection.authenticatedUrl', re: /authenticatedUrl/g, why: '0.2.x 带 token 的启动 URL 生成；0.3.0-rc.2 只剩 token 插件内部（2/1），桥接 V3 改走 webserver/entry-url', hits: 2, files: 1 },
   { id: 'launchToken 每进程随机', re: /launchToken/g, why: '外部实例 token 不可附加 ⇒ 只能自起实例', hits: 5, files: 1 },
-  { id: 'agent/pre-step 钩子', re: /["']agent\/pre-step["']/g, why: '隐式行的隐藏编辑指令注入（rc.3：23→25，新增 dsh-subagent 用量）', hits: 25, files: 24 },
-  { id: 'agent.inbox 一次性投递', re: /agent\.inbox/g, why: 'pre-step 之外的会话内直投（rc.3：49→48，控制面新增 1 处调用）', hits: 48, files: 14 },
-  { id: '引导 marker __DSH_BOOT__', re: /__DSH_BOOT__/g, why: 'AED 启动健康校验判据（rc.3：13→10，前端产物换哈希名）', hits: 10, files: 6 },
+  { id: 'agent/pre-step 钩子', re: /["']agent\/pre-step["']/g, why: '隐式行的隐藏编辑指令注入（0.3.0-rc.2：25/24→36/34）', hits: 36, files: 34 },
+  { id: 'agent.inbox 一次性投递', re: /agent\.inbox/g, why: 'pre-step 之外的会话内直投（0.3.0-rc.2：48/14→57/17）', hits: 57, files: 17 },
+  { id: '引导 marker __DSH_BOOT__', re: /__DSH_BOOT__/g, why: '启动引导注入判据（嵌入桥接/启动校验；0.3.0-rc.2：10/6→11/7）', hits: 11, files: 7 },
   { id: 'client.js face createClientModuleSystem', re: /createClientModuleSystem/g, why: 'boot face 校验（bundle-face 错误分类）', hits: 5, files: 2 },
-  { id: 'dsh-client-modules 包', re: /dsh-client-modules/g, why: '客户端模块发现与预加载（rc.3：4→5）', hits: 5, files: 4 },
+  { id: 'dsh-client-modules 包', re: /dsh-client-modules/g, why: '客户端模块发现与预加载（0.3.0-rc.2：5/4→6/4）', hits: 6, files: 4 },
   { id: 'embed token 变量 __DSH_EMBED_TOKEN__', re: /__DSH_EMBED_TOKEN__/g, why: '页面脚本读启动 token 的入口', hits: 0, files: 0 },
   { id: '官方上传钩子 __DSH_FILE_UPLOAD__', re: /__DSH_FILE_UPLOAD__/g, why: '上传兜底载体（pre-Cordis 钩子）', hits: 2, files: 2 },
   { id: '上传 Worker 具名 dsh-file-upload', re: /dsh-file-upload/g, why: '面板内上传补丁的命中依据', hits: 2, files: 2 },
   { id: '上传路由 uploadFileBinary', re: /uploadFileBinary/g, why: '凭据注入的目标端点', hits: 3, files: 3 },
-  { id: 'home 路径 DSH_HOME 约定', re: /dsh-home-paths|DSH_HOME/g, why: 'profile/桥接文件落位（rc.3：71→73，chunk 换名 + dsh-office-kit）', hits: 73, files: 16 },
-  { id: '会话格式目录 session-format-catalog', re: /session-format-catalog/g, why: '会话修复用的迁移链', hits: 7, files: 5 },
+  { id: 'home 路径 DSH_HOME 约定', re: /dsh-home-paths|DSH_HOME/g, why: 'profile/桥接文件落位（0.3.0-rc.2：73/16→81/19）', hits: 81, files: 19 },
+  { id: '会话格式目录 session-format-catalog', re: /session-format-catalog/g, why: '会话修复用的迁移链（0.3.0-rc.2：7/5→10/8）', hits: 10, files: 8 },
   { id: '会话格式 v4 源 kind 硬拒（producer-owned）', re: /producer-owned source kind/g, why: 'v4 起通用 kind:"plugin" 源包裹层被硬拒；行为是否兼容仍以 verify-source-kind-admission 为准', hits: 2, files: 2 },
-  { id: 'bundle 声明 dsh.bundle.patch', re: /dsh\.bundle\.patch/g, why: 'AED 健康探测与禁用块语义', hits: 7, files: 6 },
+  { id: 'bundle 声明 dsh.bundle.patch', re: /dsh\.bundle\.patch/g, why: 'bundle 层插件声明（配置修复/桥接自愈观察）', hits: 7, files: 6 },
   { id: 'profile 模板 PROFILE_TEMPLATES', re: /PROFILE_TEMPLATES/g, why: '内置档名保留名单的事实源（rc.3：15→17）', hits: 17, files: 6 },
   { id: '代建参数 --from-default-profile', re: /from-default-profile/g, why: '只建不 boot 的代建路径', hits: 4, files: 2 },
   { id: '代建参数 --dump-default-config', re: /dump-default-config/g, why: '同上（必须走 dump 分支才不 boot）', hits: 4, files: 2 },
-  { id: 'CLI 选项 --no-open', re: /no-open/g, why: '避免启动弹浏览器', hits: 10, files: 8 },
-  { id: '启动行 `dsh web:` 格式', re: /dsh web: /g, why: '插件从子进程 stdout 捕获 token', hits: 3, files: 1 },
-  { id: '客户端插件声明 dsh.client', re: /dsh\.client|"client"/g, why: '未来双面插件化的入口（rc.3：102→77，客户端产物合并，解析语义未变）', hits: 77, files: 41 },
-  { id: '外部修复工具 dsh-fix', re: /dsh-fix/g, why: 'AED 安全模式抢救链（工具独立于安装树，基线零属实测事实）', hits: 0, files: 0 },
-  { id: '输入框 Lexical data-phase', re: /data-phase/g, why: '受控编辑器写入定位（rc.3：12→13）', hits: 13, files: 4 },
-  { id: '官方写入口 setDraft', re: /setDraft/g, why: '替代 DOM 写入的正解（未采用；rc.3：44→49）', hits: 49, files: 10 },
+  { id: 'CLI 选项 --no-open', re: /no-open/g, why: '避免启动弹浏览器（0.3.0-rc.2：10/8→11/9）', hits: 11, files: 9 },
+  { id: '启动行 `dsh web:` 格式', re: /dsh web: /g, why: '插件从子进程 stdout 捕获 token（0.3.0-rc.2：3/1→2/1）', hits: 2, files: 1 },
+  { id: '客户端插件声明 dsh.client', re: /dsh\.client|"client"/g, why: '未来双面插件化的入口（0.3.0-rc.2：77/41→87/41）', hits: 87, files: 41 },
+  { id: '外部修复工具 dsh-fix', re: /dsh-fix/g, why: '外部修复工具 dsh-fix（旧 AED 链已移除；工具独立于安装树，基线零属实测事实）', hits: 0, files: 0 },
+  { id: '输入框 Lexical data-phase', re: /data-phase/g, why: '受控编辑器写入定位', hits: 13, files: 4 },
+  { id: '官方写入口 setDraft', re: /setDraft/g, why: '替代 DOM 写入的正解（未采用；0.3.0-rc.2：49/10→57/12）', hits: 57, files: 12 },
+  // ── 0.3.0 事件级嵌入适配器新增接缝（2026-12-15 按全局 0.3.0-rc.2 树实抓） ──
+  { id: 'webServer.authorize 事件（0.3.0 准入）', re: /webserver\/authorize/g, why: '0.3.0 桥接插入凭据放行的位置（prepend 先于 connection 的浏览器信任栅栏）', hits: 8, files: 5 },
+  { id: 'webServer.request 事件（0.3.0 请求瀑布）', re: /webserver\/request/g, why: '0.3.0 token 交换与桥接 index 直发共用此瀑布（桥接 prepend 在前）', hits: 11, files: 9 },
+  { id: 'webServer.entry-url 事件（0.3.0 token 收集）', re: /webserver\/entry-url/g, why: '0.3.0 删了 authenticatedUrl，桥接从该事件的登录链接里收集 token', hits: 7, files: 5 },
+  { id: 'webServer.upgrade 事件（0.3.0 WS 升级）', re: /webserver\/upgrade/g, why: '0.3.0 WebSocket 升级认证链（/api/remote.mux 走 authorize → upgrade）', hits: 8, files: 5 },
+  { id: 'webServer.readResource（0.3.0 index 直发）', re: /readResource/g, why: '0.3.0 桥接绕开 303+SameSite=Strict cookie 直接渲染 index 的入口', hits: 8, files: 7 },
+  { id: 'connection.browserPeer（0.3.0 准入 Peer）', re: /browserPeer/g, why: '0.3.0 桥接 allow 返回的 Peer（与 0.2.x admit 包裹同权）', hits: 6, files: 4 },
+  { id: 'webServer.getOrigin（0.3.0 基址）', re: /getOrigin/g, why: '0.3.0 桥接取入口基址并拼 readResource 的目标 URL', hits: 52, files: 14 },
 ]
 
 /** 单个触点在一棵树里的命中统计。 */

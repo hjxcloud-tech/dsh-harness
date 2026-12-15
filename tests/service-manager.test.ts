@@ -22,6 +22,7 @@ import {
   pickErrorLine,
   portOwnerVerdict,
   probeBridgeInjected,
+  probeEmbedAdmission,
   probePanelNeedsAuth,
   BRIDGE_PAGE_MARKER,
   profileStartupCommand,
@@ -32,9 +33,10 @@ import {
   tokenizeCommand,
   unregisterManagedProc,
   type DshSpawnDeps,
+  type EmbedAdmission,
   type ProcRow,
 } from '../src/service-manager'
-import { testEndpoint, type ServiceEndpoint } from '../src/service-endpoint'
+import { testEndpoint, type EndpointRequest, type EndpointResponse, type ServiceEndpoint } from '../src/service-endpoint'
 import { RESERVED_PROFILES } from '../src/profile'
 
 // service-manager 使用 window.setTimeout（Obsidian popout 兼容要求），Node 测试环境补 window 全局
@@ -263,6 +265,51 @@ describe('DshServiceManager', () => {
     expect(d.spawnProcess).toHaveBeenCalledWith('dsh', ['web', '--port', '3080'], '/vault', false, merged)
   })
 
+  it('v3.2.0：extraEnv 注入 DSH_HOME；prependPath 追加到 PATH 最前且保留父进程项', async () => {
+    const merged = { PATH: '/opt/homebrew/bin:/usr/bin:/bin', Path: '/opt/homebrew/bin:/usr/bin:/bin' }
+    let spawned = false
+    const d = deps({
+      probe: vi.fn(async () => spawned),
+      spawnEnv: vi.fn(() => merged),
+      spawnProcess: vi.fn(() => {
+        spawned = true
+        return fakeChild()
+      }),
+    })
+    const m = new DshServiceManager(
+      {
+        ...baseOpts,
+        extraEnv: { DSH_HOME: '/home/tester/.dsh-obsidian', DSH_NODE_EXECUTABLE: '/home/tester/.dsh-obsidian/node/bin/node' },
+        prependPath: '/home/tester/.dsh-obsidian/node/bin',
+      },
+      d,
+    )
+    expect(await m.ensureOnline()).toEqual({ kind: 'online' })
+    const env = (d.spawnProcess as any).mock.calls[0][4] as Record<string, string>
+    expect(env.DSH_HOME).toBe('/home/tester/.dsh-obsidian')
+    expect(env.DSH_NODE_EXECUTABLE).toBe('/home/tester/.dsh-obsidian/node/bin/node')
+    expect(env.PATH.startsWith('/home/tester/.dsh-obsidian/node/bin')).toBe(true)
+    expect(env.PATH).toContain('/opt/homebrew/bin')
+    // 不覆盖父进程环境对象的原始键（克隆后修改）
+    expect(merged.PATH).toBe('/opt/homebrew/bin:/usr/bin:/bin')
+  })
+
+  it('v3.2.0：未配置 extraEnv/prependPath 时返回原环境对象（旧行为逐字不变）', async () => {
+    const merged = { PATH: '/opt/homebrew/bin:/usr/bin:/bin' }
+    let spawned = false
+    const d = deps({
+      probe: vi.fn(async () => spawned),
+      spawnEnv: vi.fn(() => merged),
+      spawnProcess: vi.fn(() => {
+        spawned = true
+        return fakeChild()
+      }),
+    })
+    const m = new DshServiceManager(baseOpts, d)
+    expect(await m.ensureOnline()).toEqual({ kind: 'online' })
+    expect((d.spawnProcess as any).mock.calls[0][4]).toBe(merged)
+  })
+
   it('v2.8.11：ENOENT 时丢弃 PATH 缓存并用新环境重试一次；重试静默则超时分支报首次证据', async () => {
     const first = { PATH: '/usr/bin:/bin' }
     const second = { PATH: '/opt/homebrew/bin:/usr/bin:/bin' }
@@ -324,6 +371,37 @@ describe('DshServiceManager', () => {
     const state = await m.ensureOnline()
     expect(state.kind).toBe('failed')
     expect(d.spawnProcess).not.toHaveBeenCalled()
+  })
+
+  it('autoStart=false 时用户显式 ensureOnline(true) 仍启动一次', async () => {
+    let spawned = false
+    const d = deps({
+      probe: vi.fn(async () => spawned),
+      spawnProcess: vi.fn(() => {
+        spawned = true
+        return fakeChild()
+      }),
+    })
+    const m = new DshServiceManager({ ...baseOpts, autoStart: false }, d)
+    expect((await m.ensureOnline()).kind).toBe('failed')
+    expect(spawned).toBe(false)
+    expect(await m.ensureOnline(true)).toEqual({ kind: 'online' })
+    expect(spawned).toBe(true)
+  })
+
+  it('updateRuntimeOptions 即时切换 autoStart / readyTimeoutMs，不重建实例', async () => {
+    let spawned = false
+    const d = deps({
+      probe: vi.fn(async () => spawned),
+      spawnProcess: vi.fn(() => {
+        spawned = true
+        return fakeChild()
+      }),
+    })
+    const m = new DshServiceManager({ ...baseOpts, autoStart: false }, d)
+    m.updateRuntimeOptions({ autoStart: true, detached: true, readyTimeoutMs: 5000 })
+    expect(await m.ensureOnline()).toEqual({ kind: 'online' })
+    expect(spawned).toBe(true)
   })
 
   it('轮询超时返回 failed', async () => {
@@ -804,6 +882,73 @@ describe('probePanelNeedsAuth（v2.9.0：走 endpointRequest，端点可自定�
     const port = d.port
     await d.close()
     expect(await probePanelNeedsAuth(testEndpoint(port), 500)).toBe('unknown')
+  })
+})
+
+/**
+ * 首屏准入预检（2026-12-14）：服务端准入层对跨站 iframe 回 403 与「确实需要认证」的 401 是两回事，
+ * 卡片文案与出口完全不同，必须分开判定；同时要锁住探针发出的就是浏览器里那个跨站 iframe 请求
+ * （Origin + Sec-Fetch-*，这是能问出 403 的前提）。全程用注入的请求桩，不起真服务。
+ */
+describe('probeEmbedAdmission（首屏准入预检：403/401/303/抛错真值表）', () => {
+  /** 请求桩：记录每次请求，按用例返回状态码。 */
+  function stub(handler: (req: EndpointRequest) => EndpointResponse): {
+    request: (ep: ServiceEndpoint, req: EndpointRequest) => Promise<EndpointResponse>
+    calls: EndpointRequest[]
+  } {
+    const calls: EndpointRequest[] = []
+    return {
+      calls,
+      request: async (_ep, req) => {
+        calls.push(req)
+        return handler(req)
+      },
+    }
+  }
+  const response = (status: number): EndpointResponse => ({ status, text: '', headers: {}, setCookie: '' })
+  const probe = (url: string | null, s: ReturnType<typeof stub>): Promise<EmbedAdmission> =>
+    probeEmbedAdmission(testEndpoint(3080), url, 4000, s.request)
+
+  it('403 → fence（准入层拒绝跨站 iframe，换 token / 改端口都救不了）', async () => {
+    expect(await probe('http://127.0.0.1:3080/?token=t', stub(() => response(403)))).toBe('fence')
+  })
+
+  it('401 → auth；200 / 303 → ok', async () => {
+    expect(await probe(null, stub(() => response(401)))).toBe('auth')
+    expect(await probe(null, stub(() => response(200)))).toBe('ok')
+    expect(await probe(null, stub(() => response(303)))).toBe('ok')
+  })
+
+  it('500 与抛错（连接被拒/超时）→ unknown，且不抛异常', async () => {
+    expect(await probe(null, stub(() => response(500)))).toBe('unknown')
+    const failing = async (): Promise<EndpointResponse> => {
+      throw new Error('connect ECONNREFUSED 127.0.0.1:3080')
+    }
+    expect(await probeEmbedAdmission(testEndpoint(3080), null, 4000, failing)).toBe('unknown')
+  })
+
+  it('请求头带齐 Origin: app://obsidian.md 与三个 Sec-Fetch-*（复现 403 的关键）', async () => {
+    const s = stub(() => response(200))
+    await probe('http://127.0.0.1:3080/?token=t', s)
+    const headers = s.calls[0]?.headers ?? {}
+    expect(headers.Origin).toBe('app://obsidian.md')
+    expect(headers['Sec-Fetch-Site']).toBe('cross-site')
+    expect(headers['Sec-Fetch-Mode']).toBe('navigate')
+    expect(headers['Sec-Fetch-Dest']).toBe('iframe')
+    // 默认超时 4000ms（调用点常省这个参数，探针不能拖住首屏）
+    expect(s.calls[0]?.timeoutMs).toBe(4000)
+  })
+
+  it('路径取启动链接的 pathname+search 并补 ob=1（已存在不重复）；无链接用 /', async () => {
+    const withToken = stub(() => response(200))
+    await probe('http://127.0.0.1:3080/?token=abc', withToken)
+    expect(withToken.calls[0]?.path).toBe('/?token=abc&ob=1')
+    const already = stub(() => response(200))
+    await probe('http://127.0.0.1:3080/?token=abc&ob=1', already)
+    expect(already.calls[0]?.path).toBe('/?token=abc&ob=1')
+    const bare = stub(() => response(401))
+    await probe(null, bare)
+    expect(bare.calls[0]?.path).toBe('/')
   })
 })
 

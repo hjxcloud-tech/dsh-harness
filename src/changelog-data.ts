@@ -11,6 +11,51 @@ export interface ChangelogEntry {
 
 export const PLUGIN_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.2.0',
+    items: [
+      [
+        '**适配 DSH 0.3.0-rc.2**：嵌入认证改接事件级准入与 WebSocket 升级通道，实测区间上界推至 0.3.0-rc.2',
+        '**Adapted to DSH 0.3.0-rc.2**: embed authentication now uses event-level admission and the WebSocket upgrade channel; the verified upper bound moves to 0.3.0-rc.2',
+      ],
+      [
+        '**一键配置自动准备匹配 Node，重装固定安装实测上界 DSH**：Node 复用本机满足范围的版本或下载经 SHA256 校验的便携版，不再单设 Node 按钮；重装不再装回旧版或未适配最新版',
+        '**One-click setup now prepares a matching Node and pins reinstall to the tested upper bound**: it reuses a compatible local Node or downloads a SHA256-verified portable one, with no separate Node button; reinstall no longer lands on an old or untested release',
+      ],
+      [
+        '**新增一键备份与修复**：先创建永不被自动轮换覆盖的持久全量备份，再修复聊天记录与配置；独立「会话修复」与「AED for DSH」入口移除',
+        '**Added one-click backup & repair**: it first creates a durable full backup that automatic rotation never deletes, then repairs chat history and config; the standalone Session repair and AED for DSH entries are removed',
+      ],
+      [
+        '**新增桥接总开关与说明弹窗**：说明安装位置概览（不列每台机不同的完整路径）、功能与无病毒/无攻击性声明；关闭前明确提示将失去哪些插件功能',
+        '**Added a bridge master switch and details dialog**: it gives a location overview (no machine-specific full paths), features and a no-virus/no-attack statement, and warns which plugin features are lost before turning the bridge off',
+      ],
+      [
+        '**新增当前笔记关联与原生 @ 菜单**：监视 Obsidian 当前笔记并作为对话上下文；在 DSH 输入 `@` 可列出当前/已打开笔记、输入关键词搜索全库并插入文件引用，也可用命令面板填入 `@"绝对路径"`',
+        '**Added active-note association and a native @ menu**: the plugin watches the note open in Obsidian as chat context; typing @ in DSH lists current/open notes and searches the vault by keyword to insert a file mention, with a command-palette absolute-path mention as fallback',
+      ],
+      [
+        '**新增 DSH_HOME 独立数据目录设置**：为面板实例指定独立数据目录，sessions、storages、profiles 与已装插件与默认实例隔离',
+        '**Added a DSH_HOME data-directory setting**: point the panel instance at a separate directory so sessions, storages, profiles and installed plugins stay isolated from the default instance',
+      ],
+      [
+        '**新增「结束 DSH 进程」**：可只结束当前端口的 DSH 或本机全部 DSH 进程，结束后保持停止，点面板「唤醒干活」或设置页「重启服务」才恢复',
+        '**Added “Stop DSH processes”**: stop only the current port or every DSH process on this machine and keep it stopped until you click “Wake it up” in the panel or “Restart” in Settings',
+      ],
+      [
+        '**设置页改版**：分区顺序为基础设置 → 快捷功能 → 桥接 → 服务运行；面板缩放/底部垫高并入基础设置；服务运行内按启动行为 → 启动命令 → 服务端点排序，离线自动启动 / 独立常驻 / 等待时间置顶且即时生效、不中断当前任务；远程访问并入服务端点卡并明示复用当前端口；连接测试放在服务端点卡末尾，分区卡片化，长描述与链接文案精简',
+        '**Settings redesigned**: Basic Setup → Quick actions → Bridge → Service runtime; zoom and bottom padding move into Basic Setup; inside Service runtime the order is Startup behavior → Startup command → Service endpoint, with auto-start / detached process / startup timeout first (applied immediately without interrupting running tasks); remote access is merged into the service endpoint card and states that it reuses the current port; the connection test sits at the end of the endpoint card, sections use cards, and long descriptions/link labels are trimmed',
+      ],
+      [
+        '**等待与提示界面统一**：安装、更新、重装、备份修复与结束进程显示当前阶段、进度和已用时，失败保留原因与下一步；重装改用自身阶段并弹出结果弹窗；安装路径弹窗可用 Esc 取消且不会挂起；面板睡着时显示真实原因，关闭自动启动时「唤醒干活」也能启动一次',
+        '**Waiting and prompt UI unified**: install, update, reinstall, backup/repair and stopping processes now show the current stage, progress and elapsed time, keeping the failure reason and next step; reinstall uses its own stages and opens a result dialog; the install-path dialog can be cancelled with Esc without hanging; the asleep panel shows the real reason, and “Wake it up” starts once even when auto-start is off',
+      ],
+      [
+        '**README 与商店描述改称「Obsidian 里的 DSH 管理器与连接器」**，更直接地说明运行、连接、托管与双向桥接能力',
+        '**README and store description now call it a DSH manager & connector for Obsidian**, stating more directly that it runs, connects, manages and bridges DSH',
+      ],
+    ],
+  },
+  {
     version: '3.1.0',
     items: [
       [

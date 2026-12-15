@@ -3,8 +3,8 @@ import { defaultCandidates, locateDshRepoDir } from './detector'
 import { seamLineFor } from './compat-diff'
 import { DEFAULT_DSH_REPO_URL } from './installer'
 import { writeBridgeFiles } from './bridge'
+import { BridgeInfoModal } from './bridge-info-modal'
 import { InstallProgressModal } from './install-progress-modal'
-import { AedSymptomsModal } from './aed-modal'
 import { MobileAccessHelpModal, MobileAccessIntroModal, MobileAccessResetModal } from './mobile-access-modal'
 import { applyLocale, t, type LanguageSetting } from './i18n'
 import { installModeFor, type BridgeInputMode, normalizeBridgeInputMode, type BridgeToObsidianMode } from './bridge-mode'
@@ -12,6 +12,8 @@ import { isReservedProfile, normalizeProfile, nonWebProfileInCommand, VALID_PROF
 import { DEFAULT_SERVICE_HOST, endpointFromSettings, endpointLabel, hostFlagInCommand, httpsSwitchNeedsPair, isLoopbackHost, normalizeServiceHost, tlsErrorKind, type ServiceScheme } from './service-endpoint'
 import { DEFAULT_UPDATE_CHANNEL, normalizeUpdateChannel, type UpdateChannel } from './updater'
 import { markDestructive, refreshSettingTab, showSliderValueBubble } from './ui-compat'
+import { shortenHomePath } from './dsh-home'
+import type { NodeRuntime } from './node-runtime'
 import type DshHarnessPlugin from './main'
 
 export { isReservedProfile, normalizeProfile, VALID_PROFILE_RE }
@@ -35,6 +37,16 @@ export interface DshPluginSettings {
   startupCommand: string
   startupCwd: string
   /**
+   * v3.2.0：DSH_HOME 数据目录。留空 = 跟随环境变量或默认 `~/.dsh`；填入独立目录时，
+   * 本插件拉起的 DSH 使用该目录（sessions/storages/profiles/已装插件全部隔离）。
+   */
+  dshHome: string
+  /**
+   * v3.2.0：最近一次确认可用的匹配 Node 运行时（便携或本机）。持久化以便下次启动立即注入
+   * 服务环境；失效/不满足新 DSH 范围时由 `ensureNodeRuntime` 重新解析。
+   */
+  nodeRuntime?: NodeRuntime
+  /**
    * v2.6.0：DSH profile 名（补丁层/桥接/启动命令的归属）。默认 web（与历史行为逐字一致）；
    * 非 web 时插件代建 profile（基于 web 模板）、把桥接装入该 profile，并以
    * `dsh --profile <p> --port {port} --no-open` 主程序形态拉起——支持与 desktop 版 web 实例跨端口共存。
@@ -54,6 +66,22 @@ export interface DshPluginSettings {
   openPanelOnSend: boolean
   /** 开启「DSH 聊天框 → Obsidian」桥接模式（三选项：取消 / 自动发送 / 右键发送）。 */
   bridgeToObsidian: BridgeToObsidianMode
+  /**
+   * v3.2.0：桥接总开关。关闭后不写入桥接补丁、不注入脚本，并摘除当前 profile 的桥接条目；
+   * 框选发送、当前笔记关联、DSH→Obsidian 跳转与快捷键透传均不可用。
+   */
+  bridgeEnabled: boolean
+  /**
+   * v3.2.0：自动关联当前打开的笔记。面板打开时监视 Obsidian 当前笔记，把路径/字数写入
+   * 桥接包目录的 active-file.json；DSH 每轮对话据此知道当前文章，可直接要求修改。
+   */
+  activeFileContext: boolean
+  /**
+   * v3.2.0：允许 DSH 在当前会话内写入当前笔记所在的 Vault（仅当前会话的 fs 工具）。
+   * 开启后桥接在 pre-step 调 `sandboxPolicy.registerWritableRoot(session, vaultRoot)`；
+   * 关闭时沿用 DSH 默认权限（工作区外可能被拒或需要审批）。
+   */
+  activeNoteAllowWrite: boolean
   /**
    * 桥接填充的写入方式（v2.8.0 / setDraft 设计 P1+P2）：`auto`＝优先官方 `setDraft`
    * （Lexical 模型层写入，**不需要输入框焦点** ⇒ 框选后隐式行立即出现、且不抢用户键盘焦点）；
@@ -87,6 +115,7 @@ export const DEFAULT_SETTINGS: DshPluginSettings = {
   tlsKeyPath: '',
   startupCommand: '',
   startupCwd: '',
+  dshHome: '',
   profile: 'web',
   autoStart: true,
   detached: true,
@@ -98,6 +127,9 @@ export const DEFAULT_SETTINGS: DshPluginSettings = {
   language: 'auto',
   openPanelOnSend: true,
   bridgeToObsidian: 'auto',
+  bridgeEnabled: true,
+  activeFileContext: true,
+  activeNoteAllowWrite: true,
   bridgeInputMode: 'auto',
   bottomPadPx: 20,
   shortcutPassthrough: true,
@@ -179,6 +211,8 @@ export class DshSettingTab extends PluginSettingTab {
   private saveTimer: number | null = null
   /** profile 新建文本框的草稿（点「新建并切换」才生效——逐字符切档会反复重启服务）。 */
   private profileDraft: string = ''
+  /** DSH_HOME 文本框的草稿（点「应用并重启」才生效）。 */
+  private dshHomeDraft: string = ''
   /** 「诊断 → 连接地址」行：端点相关控件变更后就地刷新它的展示串（不整页重画，避免打断输入）。 */
   private connRowSetting: Setting | null = null
 
@@ -203,8 +237,45 @@ export class DshSettingTab extends PluginSettingTab {
   display(): void {
     const { containerEl } = this
     containerEl.empty()
+    this.dshHomeDraft = this.plugin.settings.dshHome
     // 设置页容器类名：styles.css 据此对全部行控件强制上下居中（按钮/输入框/下拉框）
     containerEl.addClass('dsh-settings-tab')
+
+    // ---- v3.2.0 设置页布局：先按展示顺序建好分区/卡片容器，各块只向对应容器追加行；
+    //      这样代码顺序与页面顺序解耦，后续调整分组不再搬大段代码。 ----
+    const overviewEl = containerEl.createDiv({ cls: 'dsh-settings-overview' })
+    const addSection = (key: string, descKey?: string): HTMLDivElement => {
+      const el = containerEl.createDiv({ cls: 'dsh-settings-section' })
+      new Setting(el).setName(t(key)).setHeading()
+      if (descKey !== undefined) el.createDiv({ cls: 'dsh-settings-lead', text: t(descKey) })
+      return el
+    }
+    const addCard = (parent: HTMLElement, titleKey?: string): HTMLDivElement => {
+      const el = parent.createDiv({ cls: 'dsh-settings-card' })
+      if (titleKey !== undefined) el.createDiv({ cls: 'dsh-card-title', text: t(titleKey) })
+      return el
+    }
+    const basicCard = addCard(addSection('settings.section.basic'))
+    const quickEl = addSection('settings.section.quick')
+    const quickControlCard = addCard(quickEl, 'settings.quick.group.control')
+    const quickMaintCard = addCard(quickEl, 'settings.quick.group.maintain')
+    const bridgeEl = addSection('settings.section.send')
+    const bridgeSwitchCard = addCard(bridgeEl, 'settings.bridge.group.switch')
+    const bridgeNoteCard = addCard(bridgeEl, 'settings.bridge.group.note')
+    const bridgeInteractCard = addCard(bridgeEl, 'settings.bridge.group.interaction')
+    const serviceEl = addSection('settings.section.service', 'settings.section.service.desc')
+    const serviceStartupCard = addCard(serviceEl, 'settings.service.group.behavior')
+    const startupSummaryEl = serviceStartupCard.createDiv({ cls: 'dsh-card-summary' })
+    const serviceOverridesCard = addCard(serviceEl, 'settings.service.group.overrides')
+    const serviceEndpointCard = addCard(serviceEl, 'settings.service.group.endpoint')
+    serviceEndpointCard.createDiv({ cls: 'dsh-card-summary', text: t('settings.endpoint.summary') })
+    // 远程访问并入服务端点卡片：先在卡片末尾占位（随后在端点字段之后移到末尾）
+    const serviceRemoteBlock = serviceEndpointCard.createDiv({ cls: 'dsh-settings-subblock' })
+    serviceRemoteBlock.createDiv({ cls: 'dsh-card-subtitle', text: t('settings.service.group.remote') })
+    const profileCard = addCard(addSection('settings.section.profile'))
+    const updateCard = addCard(addSection('settings.section.update'))
+    const compatCard = addCard(addSection('settings.section.compat'))
+    const diagCard = addCard(addSection('settings.diag.title'))
 
     // 已有 DSH 时自动填入检测到的安装目录（仅当设置为空）
     const detectedDir = locateDshRepoDir(defaultCandidates(this.plugin.settings.startupCwd))
@@ -214,7 +285,7 @@ export class DshSettingTab extends PluginSettingTab {
     }
 
     // ---- 状态横幅 ----
-    const statusSetting = new Setting(containerEl)
+    const statusSetting = new Setting(overviewEl)
       .setName(t('settings.status.title'))
       .setDesc(t('settings.status.reading'))
       .setClass('dsh-bridge-status-row')
@@ -264,7 +335,7 @@ export class DshSettingTab extends PluginSettingTab {
     })
 
     // ---- 插件信息（DSH 状态下一栏）----
-    const pluginVersionSetting = new Setting(containerEl)
+    const pluginVersionSetting = new Setting(overviewEl)
       .setName(t('settings.pluginVersion.title'))
       .setDesc(t('settings.status.reading'))
       .setClass('dsh-bridge-status-row')
@@ -303,7 +374,7 @@ export class DshSettingTab extends PluginSettingTab {
       pluginVersionSetting.descEl.createEl('br')
       const repoLink = pluginVersionSetting.descEl.createEl('a', {
         cls: 'dsh-changelog-link',
-        text: this.plugin.getPluginRepoUrl(),
+        text: t('settings.pluginVersion.repoLink'),
         href: '#',
       })
       repoLink.addEventListener('click', (e) => {
@@ -315,9 +386,7 @@ export class DshSettingTab extends PluginSettingTab {
     renderPluginVersion()
 
     // ---- 基础设置：界面语言 / 服务安装与版本 ----
-    new Setting(containerEl).setName(t('settings.section.basic')).setHeading()
-
-    new Setting(containerEl)
+    new Setting(basicCard)
       .setName(t('settings.language.title'))
       .setDesc(t('settings.language.desc'))
       .addDropdown((d) =>
@@ -337,7 +406,7 @@ export class DshSettingTab extends PluginSettingTab {
           }),
       )
 
-    new Setting(containerEl)
+    new Setting(basicCard)
       .setName(t('settings.install.title'))
       .setDesc(t('settings.install.desc'))
       .setClass('dsh-config-row')
@@ -350,7 +419,7 @@ export class DshSettingTab extends PluginSettingTab {
           const ok = await this.plugin.installWithPathPrompt((step, percent) => modal.update(percent ?? 0, step))
           if (ok) {
             modal.done()
-            window.setTimeout(() => modal.close(), 1500)
+            window.setTimeout(() => modal.close(), 3000)
           } else {
             modal.fail()
           }
@@ -359,7 +428,7 @@ export class DshSettingTab extends PluginSettingTab {
         }),
       )
 
-    new Setting(containerEl)
+    new Setting(basicCard)
       .setName(t('settings.detect.title'))
       .setDesc(t('settings.detect.desc'))
             .addButton((b) =>
@@ -372,7 +441,7 @@ export class DshSettingTab extends PluginSettingTab {
         }),
       )
 
-    new Setting(containerEl)
+    new Setting(basicCard)
       .setName(t('settings.installDir.title'))
       .setDesc(t('settings.installDir.desc'))
       .addText((tEl) =>
@@ -384,7 +453,7 @@ export class DshSettingTab extends PluginSettingTab {
 
     // v2.3.0：移除「自动检查更新」开关——DSH ≥0.1.2 认证未适配前不再自动打扰，更新检查仅在设置页手动触发
 
-    new Setting(containerEl)
+    const zoomSetting = new Setting(basicCard)
       .setName(t('settings.zoom.title'))
       .setDesc(t('settings.zoom.desc', { z: this.plugin.settings.zoom.toFixed(2) }))
       .addSlider((s) =>
@@ -393,6 +462,7 @@ export class DshSettingTab extends PluginSettingTab {
           .setValue(this.plugin.settings.zoom)
           .onChange((v) => {
             this.plugin.settings.zoom = v
+            zoomSetting.setDesc(t('settings.zoom.desc', { z: v.toFixed(2) }))
             // 拖动节流：松开停顿后才保存 + 重载面板（避免逐格整页重载 iframe）
             this.scheduleSave(() => {
               void this.plugin.saveSettings()
@@ -401,7 +471,7 @@ export class DshSettingTab extends PluginSettingTab {
           }),
       )
 
-    new Setting(containerEl)
+    const bottomPadSetting = new Setting(basicCard)
       .setName(t('settings.bottomPad.title'))
       .setDesc(t('settings.bottomPad.desc', { px: this.plugin.settings.bottomPadPx }))
       .addSlider((s) =>
@@ -410,6 +480,7 @@ export class DshSettingTab extends PluginSettingTab {
           .setValue(this.plugin.settings.bottomPadPx)
           .onChange((v) => {
             this.plugin.settings.bottomPadPx = v
+            bottomPadSetting.setDesc(t('settings.bottomPad.desc', { px: String(v) }))
             this.scheduleSave(() => {
               void this.plugin.saveSettings()
               void this.plugin.refreshView?.()
@@ -417,10 +488,8 @@ export class DshSettingTab extends PluginSettingTab {
           }),
       )
 
-    // ---- 快捷操作 ----
-    new Setting(containerEl).setName(t('settings.section.quick')).setHeading()
-
-    new Setting(containerEl)
+    // ---- 快捷操作（服务控制 / 备份与维护）----
+    new Setting(quickControlCard)
       .setName(t('settings.reconnect.title'))
       .setDesc(t('settings.reconnect.desc'))
             .addButton((b) =>
@@ -431,7 +500,7 @@ export class DshSettingTab extends PluginSettingTab {
         }),
       )
 
-    new Setting(containerEl)
+    new Setting(quickControlCard)
       .setName(t('settings.bridge.restart.title'))
       .setDesc(t('settings.bridge.restart.desc'))
             .addButton((b) =>
@@ -445,7 +514,20 @@ export class DshSettingTab extends PluginSettingTab {
         }),
       )
 
-    new Setting(containerEl)
+    // v3.2.0：显式结束 DSH 进程并保持停止（用户要求「要有杀 dsh 进程的功能」）。
+    new Setting(quickControlCard)
+      .setName(t('settings.killDsh.title'))
+      .setDesc(t('settings.killDsh.desc'))
+      .setClass('dsh-bridge-status-row')
+      .addButton((b) =>
+        markDestructive(b)
+          .setButtonText(t('settings.killDsh.btn'))
+          .onClick(() => {
+            void this.plugin.openKillDshModal()
+          }),
+      )
+
+    new Setting(quickControlCard)
       .setName(t('settings.browser.title'))
       .setDesc(t('settings.browser.desc'))
             .addButton((b) =>
@@ -459,60 +541,19 @@ export class DshSettingTab extends PluginSettingTab {
         }),
       )
 
-    new Setting(containerEl)
-      .setName(t('settings.repair.title'))
-      .setDesc(t('settings.repair.desc'))
-      .addButton((b) =>
-        b.setButtonText(t('settings.repair.btn')).onClick(() => {
-          this.plugin.openSessionRepair()
-        }),
-      )
-
-    const aedRow = new Setting(containerEl)
-      .setName(t('settings.aed.title'))
-      .setDesc(t('settings.aed.desc'))
+    // v3.2.0：一键备份并修复（取代旧「会话修复」与「AED for DSH」两行）。
+    new Setting(quickMaintCard)
+      .setName(t('settings.backupRepair.title'))
+      .setDesc(t('settings.backupRepair.desc'))
       .setClass('dsh-bridge-status-row')
       .addButton((b) =>
-        b.setButtonText(t('settings.aed.btn')).onClick(async () => {
-          b.setDisabled(true)
-          b.setButtonText(t('aed.running'))
-          const home = this.plugin.aedHomeDir()
-          const result = await this.plugin.runAedRecovery(home)
-          new Notice(result.message, result.ok ? 8000 : 12000)
-          b.setDisabled(false)
-          b.setButtonText(t('settings.aed.btn'))
+        b.setButtonText(t('settings.backupRepair.btn')).setCta().onClick(() => {
+          this.plugin.openBackupRepairModal()
         }),
       )
-      .addButton((b) =>
-        b.setButtonText(t('settings.exitSafeMode.btn')).onClick(async () => {
-          b.setDisabled(true)
-          b.setButtonText(t('aed.running'))
-          const home = this.plugin.aedHomeDir()
-          const result = await this.plugin.runExitSafeMode(home)
-          new Notice(result.message, result.ok ? 8000 : 12000)
-          b.setDisabled(false)
-          b.setButtonText(t('settings.exitSafeMode.btn'))
-        }),
-      )
-    // 「适用症状说明」放在行名右侧（用户定案），前置一个 info 图标，字号与行名一致。
-    // 图标名两套都试：lucide 在 Obsidian 新版本里把 help-circle 改名成 circle-help，
-    // 只写一个会在另一版本上画不出图——判据用 childElementCount，画不出来就换名重试。
-    const symptomsLink = aedRow.nameEl.createEl('a', {
-      cls: 'dsh-aed-symptoms-link',
-      text: t('settings.aed.symptomsLink'),
-      href: '#',
-    })
-    const symptomsIcon = symptomsLink.createSpan({ cls: 'dsh-aed-symptoms-icon' })
-    setIcon(symptomsIcon, 'help-circle')
-    if (symptomsIcon.childElementCount === 0) setIcon(symptomsIcon, 'circle-help')
-    symptomsLink.insertBefore(symptomsIcon, symptomsLink.firstChild)
-    symptomsLink.addEventListener('click', (e) => {
-      e.preventDefault()
-      new AedSymptomsModal(this.app).open()
-    })
 
     // 卸载并重装 DSH（保留聊天记录）：红色破坏性按钮，弹强确认
-    new Setting(containerEl)
+    new Setting(quickMaintCard)
       .setName(t('settings.cleanup.title'))
       .setDesc(t('settings.cleanup.desc'))
       .setClass('dsh-bridge-status-row')
@@ -524,17 +565,49 @@ export class DshSettingTab extends PluginSettingTab {
           }),
       )
 
-    // ---- 桥接（状态 + 发送开关）----
-    new Setting(containerEl).setName(t('settings.section.send')).setHeading()
-
-    const bridgeStatus = new Setting(containerEl)
-      .setName(t('settings.bridge.status.title'))
-      .setDesc(t('settings.status.reading'))
+    const bridgeEnabled = this.plugin.settings.bridgeEnabled
+    // v3.2.0：总开关。关闭必须先经 BridgeDisableModal 明确列出「失去哪些功能」，
+    // 用户确认后才摘除补丁/链接；取消时把开关拨回开启（界面与实际不一致最危险）。
+    const bridgeToggle = new Setting(bridgeSwitchCard)
+      .setName(t('settings.bridge.toggle.title'))
+      .setDesc(t('settings.bridge.toggle.desc'))
       .setClass('dsh-bridge-status-row')
-            .addButton((b) =>
+      .addToggle((tEl) =>
+        tEl.setValue(bridgeEnabled).onChange(async (v) => {
+          if (!v) {
+            // 先复位视觉态：只有确认弹窗里点了「确认关闭桥接」才真正关闭
+            tEl.setValue(true)
+            this.plugin.requestDisableBridge()
+            return
+          }
+          await this.plugin.applyBridgeEnabled(true)
+        }),
+      )
+    // 说明链接挂在行名右侧（沿用 AED/远程访问的 link + info 图标双名回退写法）
+    const bridgeHelpLink = bridgeToggle.nameEl.createEl('a', {
+      cls: 'dsh-aed-symptoms-link',
+      text: t('settings.bridge.help.link'),
+      href: '#',
+    })
+    const bridgeHelpIcon = bridgeHelpLink.createSpan({ cls: 'dsh-aed-symptoms-icon' })
+    setIcon(bridgeHelpIcon, 'help-circle')
+    if (bridgeHelpIcon.childElementCount === 0) setIcon(bridgeHelpIcon, 'circle-help')
+    bridgeHelpLink.insertBefore(bridgeHelpIcon, bridgeHelpLink.firstChild)
+    bridgeHelpLink.addEventListener('click', (e) => {
+      e.preventDefault()
+      const st = this.plugin.getBridgeStatus()
+      new BridgeInfoModal(this.app, st.enabled, st.installed).open()
+    })
+
+    const bridgeStatus = new Setting(bridgeSwitchCard)
+      .setName(t('settings.bridge.status.title'))
+      .setDesc(bridgeEnabled ? t('settings.status.reading') : t('settings.bridge.status.disabled'))
+      .setClass('dsh-bridge-status-row')
+    if (bridgeEnabled) {
+      bridgeStatus.addButton((b) =>
         b.setButtonText(t('settings.bridge.rewrite.btn')).onClick(() => {
           const r = writeBridgeFiles(
-            undefined,
+            this.plugin.dshHomeDir(),
             this.plugin.manifest.version,
             this.plugin.settings.profile,
             installModeFor(normalizeBridgeInputMode(this.plugin.settings.bridgeInputMode)),
@@ -547,8 +620,13 @@ export class DshSettingTab extends PluginSettingTab {
           refreshBridgeStatus()
         }),
       )
+    }
     const refreshBridgeStatus = (): void => {
       const s = this.plugin.getBridgeStatus()
+      if (!s.enabled) {
+        bridgeStatus.descEl.textContent = t('settings.bridge.status.disabled')
+        return
+      }
       // 多行状态描述（\n 换行 + 编号功能列表）
       bridgeStatus.descEl.addClass('dsh-bridge-status')
       bridgeStatus.descEl.textContent = s.installed
@@ -558,14 +636,43 @@ export class DshSettingTab extends PluginSettingTab {
         : t('settings.bridge.status.notInstalled')
     }
     refreshBridgeStatus()
-    // 主动探测一次桥接是否已加载
-    void this.plugin.probeBridgeReady().then(() => refreshBridgeStatus())
+    // 主动探测一次桥接是否已加载（关闭时不探测：旧页面残余脚本不应影响状态）
+    if (bridgeEnabled) void this.plugin.probeBridgeReady().then(() => refreshBridgeStatus())
+
+    // v3.2.0：自动关联当前打开的笔记（路径+字数写入 active-file.json，不写正文）
+    new Setting(bridgeNoteCard)
+      .setName(t('settings.activeFile.title'))
+      .setDesc(t('settings.activeFile.desc'))
+      .setClass('dsh-bridge-status-row')
+      .setDisabled(!bridgeEnabled)
+      .addToggle((tEl) =>
+        tEl.setValue(this.plugin.settings.activeFileContext).onChange(async (v) => {
+          this.plugin.settings.activeFileContext = v
+          await this.plugin.saveSettings()
+          this.plugin.refreshActiveFileContext()
+        }),
+      )
+
+    // v3.2.0：允许 DSH 写入当前 Vault（仅当前会话的 fs 工具；用于直接改文章）
+    new Setting(bridgeNoteCard)
+      .setName(t('settings.activeNoteAllowWrite.title'))
+      .setDesc(t('settings.activeNoteAllowWrite.desc'))
+      .setClass('dsh-bridge-status-row')
+      .setDisabled(!bridgeEnabled)
+      .addToggle((tEl) =>
+        tEl.setValue(this.plugin.settings.activeNoteAllowWrite).onChange(async (v) => {
+          this.plugin.settings.activeNoteAllowWrite = v
+          await this.plugin.saveSettings()
+          this.plugin.refreshActiveFileContext()
+        }),
+      )
 
     // 快捷键透传（光标在 iframe 内时仍可触发 Obsidian 全局快捷键；遍历 Obsidian 当前快捷键设置）
-    new Setting(containerEl)
+    new Setting(bridgeInteractCard)
       .setName(t('settings.passthrough.title'))
       .setDesc(t('settings.passthrough.desc'))
       .setClass('dsh-bridge-status-row')
+      .setDisabled(!bridgeEnabled)
       .addToggle((tEl) =>
         tEl.setValue(this.plugin.settings.shortcutPassthrough).onChange(async (v) => {
           this.plugin.settings.shortcutPassthrough = v
@@ -575,9 +682,10 @@ export class DshSettingTab extends PluginSettingTab {
       )
 
     // 桥接：Obsidian → DSH 聊天框（框选文字右键发送）
-    new Setting(containerEl)
+    new Setting(bridgeInteractCard)
       .setName(t('settings.send.openPanel.title'))
       .setDesc(t('settings.send.openPanel.desc'))
+      .setDisabled(!bridgeEnabled)
       .addToggle((tEl) =>
         tEl.setValue(this.plugin.settings.openPanelOnSend).onChange(async (v) => {
           this.plugin.settings.openPanelOnSend = v
@@ -586,10 +694,11 @@ export class DshSettingTab extends PluginSettingTab {
       )
 
     // 桥接：DSH 聊天框 → Obsidian（三选项：取消 / 自动发送 / 右键发送；删除原「附带来源标签」开关——来源信息由隐式行统一承载）
-    new Setting(containerEl)
+    new Setting(bridgeInteractCard)
       .setName(t('settings.bridge.toObsidian.title'))
       .setDesc(t('settings.bridge.toObsidian.desc'))
       .setClass('dsh-bridge-mode-row')
+      .setDisabled(!bridgeEnabled)
       .addDropdown((dd) =>
         dd
           .addOption('off', t('settings.bridge.toObsidian.off'))
@@ -610,20 +719,12 @@ export class DshSettingTab extends PluginSettingTab {
     // 内部字段 settings.bridgeInputMode 仍保留（默认 auto，决定补丁条目形态 package/path），
     // 需要排障时由代码或 data.json 设置，不再对用户暴露。
 
-    // ---- 高级设置 ----
-    // 分区顺序（v2.6.0 重排）：服务运行（最高频调参）→ DSH Profile（决定服务形态，紧随其后）
-    // → 更新与安装源（策略 + 镜像源）→ 适配自检（状态类，与下方「诊断」相邻）。
-    new Setting(containerEl).setName(t('settings.section.advanced')).setHeading()
-
-    new Setting(containerEl).setName(t('settings.section.service')).setHeading()
-    // v2.9.0：分组导语——把「地址/端口/协议=一个端点」讲清，避免用户逐项猜关系
-    containerEl.createDiv({ cls: 'setting-item-description', text: t('settings.section.service.desc') })
-
-    // ---- 远程访问配置（v2.9.1，§2/§11；用户要求放在「服务运行」内）----
+    // ---- 服务运行：启动行为 → 启动命令 → 服务端点（远程访问并入服务端点卡片）----
+    // ---- 远程访问配置（整合在服务端点卡片内；复用当前服务端点，不改动启动行为）----
     // 行名右侧同样挂「手机远程访问示例」链接（复制 AED 的 link + setIcon 双名回退写法），
     // 主动点才弹帮助说明；行内两个按钮：生成并填入（预检弹窗 → main.generateMobileAccessConfig）、
     // 恢复默认端点（已是默认值直接 Notice，否则确认弹窗 → main.resetMobileAccessSettings）。
-    const mobileRow = new Setting(containerEl)
+    const mobileRow = new Setting(serviceRemoteBlock)
       .setName(t('settings.mobile.title'))
       .setDesc(t('settings.mobile.desc'))
       .setClass('dsh-bridge-status-row')
@@ -664,7 +765,7 @@ export class DshSettingTab extends PluginSettingTab {
 
     // v2.9.0 端点顺序：先选「连哪个地址」，再端口、协议，TLS 两项紧随协议；启动命令/运行开关属高级项，统一后置。
     // 连接地址 / 协议 / TLS 与端口一起决定 endpoint（探活、HTTP 请求、iframe、postMessage 全按它工作）。
-    new Setting(containerEl)
+    new Setting(serviceEndpointCard)
       .setName(t('settings.host.title'))
       .setDesc(t('settings.host.desc'))
       .addText((tEl) => {
@@ -697,7 +798,7 @@ export class DshSettingTab extends PluginSettingTab {
         })
       })
 
-    new Setting(containerEl)
+    new Setting(serviceEndpointCard)
       .setName(t('settings.port.title'))
       .setDesc(t('settings.port.desc'))
       .addText((tEl) =>
@@ -715,7 +816,7 @@ export class DshSettingTab extends PluginSettingTab {
         }),
       )
 
-    new Setting(containerEl)
+    new Setting(serviceEndpointCard)
       .setName(t('settings.scheme.title'))
       .setDesc(t('settings.scheme.desc'))
       .addDropdown((d) =>
@@ -746,7 +847,7 @@ export class DshSettingTab extends PluginSettingTab {
           }),
       )
 
-    new Setting(containerEl)
+    new Setting(serviceEndpointCard)
       .setName(t('settings.tlsCert.title'))
       .setDesc(t('settings.tlsCert.desc'))
       .addText((tEl) =>
@@ -761,7 +862,7 @@ export class DshSettingTab extends PluginSettingTab {
         }),
       )
 
-    new Setting(containerEl)
+    new Setting(serviceEndpointCard)
       .setName(t('settings.tlsKey.title'))
       .setDesc(t('settings.tlsKey.desc'))
       .addText((tEl) =>
@@ -777,7 +878,7 @@ export class DshSettingTab extends PluginSettingTab {
       )
 
     // 条件提示行（局域网暴露 / 自签名信任根 / 缺证书对）：随设置变化重画，不整页刷新（避免打断输入）
-    const serviceWarnEl = containerEl.createDiv({ cls: 'setting-item-description' })
+    const serviceWarnEl = serviceEndpointCard.createDiv({ cls: 'setting-item-description dsh-settings-warning' })
     const paintServiceWarnings = (): void => {
       serviceWarnEl.empty()
       const s = this.plugin.settings
@@ -798,48 +899,65 @@ export class DshSettingTab extends PluginSettingTab {
       for (const text of warnings) serviceWarnEl.createDiv({ text })
     }
     paintServiceWarnings()
+    // v3.2.0 最终布局：远程访问作为服务端点卡内的子块，排在端点字段与警告之后、测试连接之前
+    serviceEndpointCard.appendChild(serviceRemoteBlock)
 
-    // 运行行为（与启动命令/目录分开：这里是常用开关，下面是高级覆盖）
-    new Setting(containerEl)
+    // 启动行为（启动行为卡置顶：自动启动 / 独立常驻 / 等待时间）
+    const paintStartupSummary = (): void => {
+      const on = t('settings.startup.on')
+      const off = t('settings.startup.off')
+      startupSummaryEl.setText(t('settings.startup.summary', {
+        auto: this.plugin.settings.autoStart ? on : off,
+        detached: this.plugin.settings.detached ? on : off,
+        s: String(this.plugin.settings.readyTimeoutSec),
+      }))
+    }
+    new Setting(serviceStartupCard)
       .setName(t('settings.autoStart.title'))
       .setDesc(t('settings.autoStart.desc'))
       .addToggle((tEl) =>
         tEl.setValue(this.plugin.settings.autoStart).onChange(async (v) => {
           this.plugin.settings.autoStart = v
           await this.plugin.saveSettings()
-          this.plugin.reconfigureService?.()
+          // 只更新启动行为，不 dispose/不杀正在运行的任务（v3.2.0）
+          this.plugin.applyStartupBehaviorChange()
+          paintStartupSummary()
         }),
       )
 
-    new Setting(containerEl)
+    new Setting(serviceStartupCard)
       .setName(t('settings.detached.title'))
       .setDesc(t('settings.detached.desc'))
       .addToggle((tEl) =>
         tEl.setValue(this.plugin.settings.detached).onChange(async (v) => {
           this.plugin.settings.detached = v
           await this.plugin.saveSettings()
-          this.plugin.reconfigureService?.()
+          this.plugin.applyStartupBehaviorChange()
+          paintStartupSummary()
         }),
       )
 
-    new Setting(containerEl)
+    const readyTimeoutSetting = new Setting(serviceStartupCard)
       .setName(t('settings.readyTimeout.title'))
-      .setDesc(t('settings.readyTimeout.desc', { s: this.plugin.settings.readyTimeoutSec }))
+      .setDesc(t('settings.readyTimeout.desc', { s: String(this.plugin.settings.readyTimeoutSec) }))
       .addSlider((s) =>
         s
           .setLimits(60, 600, 30)
           .setValue(this.plugin.settings.readyTimeoutSec)
           .onChange((v) => {
             this.plugin.settings.readyTimeoutSec = v
+            readyTimeoutSetting.setDesc(t('settings.readyTimeout.desc', { s: String(v) }))
             this.scheduleSave(() => {
               void this.plugin.saveSettings()
-              this.plugin.reconfigureService?.()
+              this.plugin.applyStartupBehaviorChange()
             })
+            paintStartupSummary()
           }),
       )
+    paintStartupSummary()
 
     // 高级覆盖：留空由插件生成命令（自动附加端点/TLS 参数），填写则原样使用
-    new Setting(containerEl)
+    new Setting(serviceOverridesCard)
       .setName(t('settings.command.title'))
       .setDesc(startupCommandHint())
       .addText((tEl) =>
@@ -862,7 +980,7 @@ export class DshSettingTab extends PluginSettingTab {
         }),
       )
 
-    new Setting(containerEl)
+    new Setting(serviceOverridesCard)
       .setName(t('settings.cwd.title'))
       .setDesc(t('settings.cwd.desc'))
       .addText((tEl) =>
@@ -876,12 +994,10 @@ export class DshSettingTab extends PluginSettingTab {
       )
 
 
-    // ---- 高级设置 · DSH Profile（多档共存）----
+    // ---- DSH Profile（多档共存）----
     // **下拉选已有 + 文本框建新名**，两条路都先弹确认框（切换会重建服务并改写启动命令，
     // 逐字符触发会反复重启，故不在 onChange 里直接落盘）。
-    new Setting(containerEl).setName(t('settings.section.profile')).setHeading()
-
-    new Setting(containerEl)
+    new Setting(profileCard)
       .setName(t('settings.profile.pick'))
       .setDesc(t('settings.profile.pickDesc'))
       .addDropdown((d) => {
@@ -893,7 +1009,7 @@ export class DshSettingTab extends PluginSettingTab {
           void this.plugin.requestProfileChange(v)
         })
       })
-    new Setting(containerEl)
+    new Setting(profileCard)
       .setName(t('settings.profile.newName'))
       .setDesc(t('settings.profile.newNameDesc'))
       .addText((tEl) => {
@@ -908,10 +1024,30 @@ export class DshSettingTab extends PluginSettingTab {
         }),
       )
 
-    // ---- 高级设置 · 更新与安装源（策略在前，源/镜像在后）----
-    new Setting(containerEl).setName(t('settings.section.update')).setHeading()
+    // v3.2.0：DSH_HOME 独立数据目录（方案 1）——显式设置后 sessions/storages/profiles 全部隔离。
+    new Setting(profileCard)
+      .setName(t('settings.dshHome.title'))
+      .setDesc(
+        t('settings.dshHome.desc', {
+          current: shortenHomePath(this.plugin.dshHomeDir()),
+        }),
+      )
+      .addText((tEl) => {
+        tEl
+          .setPlaceholder(t('settings.dshHome.placeholder'))
+          .setValue(this.plugin.settings.dshHome)
+          .onChange((v) => {
+            this.dshHomeDraft = v
+          })
+      })
+      .addButton((b) =>
+        b.setButtonText(t('settings.dshHome.apply')).onClick(() => {
+          this.plugin.requestDshHomeChange(this.dshHomeDraft)
+        }),
+      )
 
-    new Setting(containerEl)
+    // ---- 更新与安装源（策略在前，源/镜像在后）----
+    new Setting(updateCard)
       .setName(t('settings.updateChannel.title'))
       .setDesc(t('settings.updateChannel.desc'))
       .addDropdown((d) => {
@@ -924,7 +1060,7 @@ export class DshSettingTab extends PluginSettingTab {
         })
       })
 
-    new Setting(containerEl)
+    new Setting(updateCard)
       .setName(t('settings.autoCheck.title'))
       .setDesc(t('settings.autoCheck.desc'))
       .addToggle((tEl) =>
@@ -934,7 +1070,7 @@ export class DshSettingTab extends PluginSettingTab {
         }),
       )
 
-    new Setting(containerEl)
+    new Setting(updateCard)
       .setName(t('settings.autoCheckInterval.title'))
       .setDesc(t('settings.autoCheckInterval.desc', { h: String(this.plugin.settings.autoCheckIntervalHours) }))
       .addSlider((s) => {
@@ -946,7 +1082,7 @@ export class DshSettingTab extends PluginSettingTab {
         })
       })
 
-    new Setting(containerEl)
+    new Setting(updateCard)
       .setName(t('settings.updateMirror.title'))
       .setDesc(t('settings.updateMirror.desc'))
       .addText((tEl) =>
@@ -956,7 +1092,7 @@ export class DshSettingTab extends PluginSettingTab {
         }),
       )
 
-    new Setting(containerEl)
+    new Setting(updateCard)
       .setName(t('settings.installUrl.title'))
       .setDesc(t('settings.installUrl.desc'))
       .addText((tEl) =>
@@ -966,12 +1102,10 @@ export class DshSettingTab extends PluginSettingTab {
         }),
       )
 
-    // ---- 高级设置 · 适配自检（本机 DSH 版本 / 桥接是否真生效）----
+    // ---- 适配自检（本机 DSH 版本 / 桥接是否真生效）----
     // v2.8.4：删掉「启动时检查适配」开关——判定不再驱动弹窗，这个开关就没有作用对象了。
     // 结论只写在本页两行文字里（顶部状态横幅 + 下面的「当前适配状态」），细节走「DSH版本适配说明」链接。
-    new Setting(containerEl).setName(t('settings.section.compat')).setHeading()
-
-    const compatLine = new Setting(containerEl)
+    const compatLine = new Setting(compatCard)
       .setName(t('settings.compat.state.title'))
       .setDesc(t('settings.compat.state.reading'))
     // 判定文案键直接用 compatIssue() 的返回值（同一套字符串，不另立映射表）
@@ -995,13 +1129,10 @@ export class DshSettingTab extends PluginSettingTab {
     )
     paintCompatState()
 
-    // ---- 诊断（启动耗时打点）----
-    new Setting(containerEl).setName(t('settings.diag.title')).setHeading()
-
     // 「连接地址」+「测试连接」（v2.9.0）：把插件**实际会连的**端点摊开给用户看，
     // 并提供一次只读连通性诊断（TCP 探活 + GET /；不改任何设置、不重启服务）。
     // 典型用途：用户已在终端自行拉起 DSH，但插件「识别不了」——一眼看出插件连的是不是那个地址/协议。
-    this.connRowSetting = new Setting(containerEl)
+    this.connRowSetting = new Setting(serviceEndpointCard)
       .setName(t('settings.conn.title'))
       .setDesc(endpointLabel(endpointFromSettings(this.plugin.settings)))
       .addButton((b) =>
@@ -1017,7 +1148,7 @@ export class DshSettingTab extends PluginSettingTab {
       )
 
 
-    new Setting(containerEl)
+    new Setting(diagCard)
       .setName(t('settings.diag.startup.title'))
       .setDesc(t('settings.diag.startup.desc'))
       .addButton((b) =>
@@ -1026,7 +1157,7 @@ export class DshSettingTab extends PluginSettingTab {
         }),
       )
 
-    const diagEl = containerEl.createDiv({ cls: 'dsh-diag-log' })
+    const diagEl = diagCard.createDiv({ cls: 'dsh-diag-log' })
     const renderDiag = (): void => {
       const records = this.plugin.getStartupRecords()
       diagEl.empty()

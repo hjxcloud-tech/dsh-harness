@@ -3,11 +3,11 @@ import { execFile, execFileSync, spawn } from 'node:child_process'
 import { existsSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, delimiter, join } from 'node:path'
 import { hasBin, invalidateRefreshedPath, prepareExecEnvAsync, refreshedEnv } from './exec-env'
 import { t } from './i18n'
 import { isReservedProfile } from './profile'
-import { endpointLabel, endpointRequest, type ServiceEndpoint } from './service-endpoint'
+import { endpointLabel, endpointRequest, type EndpointRequest, type EndpointResponse, type ServiceEndpoint } from './service-endpoint'
 import { resolveExec } from './win-exec'
 
 /** 服务配置选项（来自插件设置）。 */
@@ -20,6 +20,17 @@ export interface DshServiceOptions {
   detached: boolean
   /** v2.6.0：本服务所属 DSH profile（受管注册表条目字段；缺省 web）。 */
   profile?: string
+  /**
+   * v3.2.0：额外注入给 DSH 进程的环境变量（如 `DSH_HOME` 独立数据目录、
+   * `DSH_NODE_EXECUTABLE` 指向本插件管理的 Node）。合并顺序：刷新后的 PATH 环境 → 本项；
+   * 不会覆盖已合并的 PATH，除非调用方显式写 PATH（不建议）。
+   */
+  extraEnv?: Readonly<Record<string, string>>
+  /**
+   * v3.2.0：放在 PATH 最前面的目录（本插件下载的便携 Node 的 bin 目录）。
+   * 只追加不替换：保证 DSH / npm / pnpm shim 先命中本插件管理的运行时，父进程原有 PATH 项不丢。
+   */
+  prependPath?: string
   probeTimeoutMs?: number
   pollIntervalMs?: number
   readyTimeoutMs?: number
@@ -806,6 +817,94 @@ export async function probeBridgeInjected(endpoint: ServiceEndpoint, token: stri
   }
 }
 
+// ---- 首屏准入预检（2026-12-14）：跨站 iframe 的 403 fence ----
+
+/**
+ * 首屏准入预检结果：
+ * - `fence`：403——服务端准入层按「跨站 iframe」拒绝（响应体 `forbidden`），换 token、改端口都救不了；
+ * - `auth`：401——确实是认证问题（token 缺失/失效），与 fence 是两码事，卡片文案也不一样；
+ * - `ok`：200–399——准入放行（含 303 种 cookie 的浏览器导航路径）；
+ * - `unknown`：其它状态码、连接失败或超时——判不了；调用方**不得**据此阻断渲染。
+ */
+export type EmbedAdmission = 'ok' | 'fence' | 'auth' | 'unknown'
+
+/**
+ * 跨站 iframe 的请求头（2026-12-14）——**这是复现 403 的关键**。
+ *
+ * 从 Obsidian 面板发出的真实请求带 `Origin: app://obsidian.md` 与 `Sec-Fetch-Site: cross-site`；
+ * DSH 新版服务端准入层据此判定「跨站 iframe，不放行」，直接回 403 `forbidden`。
+ * 而 Node http 默认不带任何 `Sec-Fetch-*`，服务端把它当普通顶层导航（200/303）——于是
+ * 「探活成功、iframe 白屏」：旧实现正是这样把 403 白页交给用户的。必须显式补齐这四个头，
+ * 探针问出来的才是 iframe 真正会得到的答案。
+ */
+const CROSS_SITE_IFRAME_HEADERS: Readonly<Record<string, string>> = {
+  Origin: 'app://obsidian.md',
+  'Sec-Fetch-Site': 'cross-site',
+  'Sec-Fetch-Mode': 'navigate',
+  'Sec-Fetch-Dest': 'iframe',
+}
+
+/**
+ * 可注入的 HTTP 出口（单测用；缺省即 {@link endpointRequest}，与同文件 `ensureProfile` 注入 exec 同一套路）。
+ * 为什么可注入：准入预检的判定真值表要覆盖 403/401/303/抛错四种响应，逐例起一个真 HTTP 服务既慢又不稳。
+ */
+export type EmbedAdmissionRequest = (
+  this: void,
+  endpoint: ServiceEndpoint,
+  req: EndpointRequest,
+) => Promise<EndpointResponse>
+
+/**
+ * 预检请求路径（2026-12-14，纯函数）：有启动链接时取它自己的 `pathname + search`（token 就在 search 里），
+ * 再补 `ob=1`（已存在不重复，拼法同 {@link probeTokenAccepted}）；没有链接或解析不了就用 `/`
+ * ——裸地址只会得到 401，判定落在 `auth`，同样不会把 403/401 白页交给用户。
+ */
+function embedAdmissionPath(launchUrl: string | null): string {
+  if (launchUrl === null || launchUrl.trim() === '') return '/'
+  let parsed: URL
+  try {
+    parsed = new URL(launchUrl)
+  } catch {
+    return '/'
+  }
+  const search = parsed.search
+  if (/(?:^|[?&])ob=1(?:[&#]|$)/.test(search)) return `${parsed.pathname}${search}`
+  return `${parsed.pathname}${search === '' ? '?ob=1' : `${search}&ob=1`}`
+}
+
+/**
+ * 首屏准入预检（2026-12-14）：渲染 iframe **之前**问一次「这个地址会被服务端准入层放行吗」。
+ *
+ * 为什么需要：本机 DSH 升到插件尚未适配的版本后，服务端准入层会对跨站 iframe 直接回 403
+ * （响应体 `forbidden`）。旧实现发现不了——iframe 拿到一张 403 白页，要等 `view.ts` 的
+ * `READY_BUDGET_MS`（120 秒）超时才盖「内嵌界面暂不可用」卡，用户在这之前只能对着白屏反复刷新。
+ * 有了本探针，403/401 当帧就能给出「回退到适配版本 / 在浏览器打开 / 重试」三个出口。
+ *
+ * 判定只认状态码（不读正文，避免把服务端的 HTML 错误页文本当判据）：403=`fence`、401=`auth`、
+ * 200–399=`ok`、其它/异常/超时=`unknown`。不抛异常、不打印控制台——探测失败绝不能阻断正常启动。
+ */
+export async function probeEmbedAdmission(
+  endpoint: ServiceEndpoint,
+  launchUrl: string | null,
+  timeoutMs = 4000,
+  request: EmbedAdmissionRequest = endpointRequest,
+): Promise<EmbedAdmission> {
+  try {
+    const res = await request(endpoint, {
+      path: embedAdmissionPath(launchUrl),
+      method: 'GET',
+      headers: { ...CROSS_SITE_IFRAME_HEADERS },
+      timeoutMs,
+    })
+    if (res.status === 403) return 'fence'
+    if (res.status === 401) return 'auth'
+    if (res.status >= 200 && res.status < 400) return 'ok'
+    return 'unknown'
+  } catch {
+    return 'unknown'
+  }
+}
+
 /** 本插件拉起的服务进程树根（Windows＝wscript 隐藏控制台树根；POSIX＝detached 进程组组长）。 */
 export interface ManagedProc {
   pid: number
@@ -1108,7 +1207,7 @@ export class DshServiceManager {
   private readonly opts: DshServiceOptions
   private readonly deps: DshSpawnDeps
   private readonly pollIntervalMs: number
-  private readonly readyTimeoutMs: number
+  private readyTimeoutMs: number
   private child: SpawnedProcess | null = null
   /** 是否已发起过启动（普通可变字段）。 */
   spawned = false
@@ -1131,8 +1230,8 @@ export class DshServiceManager {
    */
   private verifiedUrl = ''
 
-  /** 当前端点（连接事实源；探活/HTTP 请求/展示串都从这里取）。 */
-  private get endpoint(): ServiceEndpoint {
+  /** 当前端点（连接事实源；探活/HTTP 请求/展示串都从这里取）。公开只读：面板首屏准入预检要拿它当请求目标（2026-12-14）。 */
+  get endpoint(): ServiceEndpoint {
     return this.opts.endpoint
   }
 
@@ -1213,11 +1312,28 @@ export class DshServiceManager {
 
   constructor(opts: DshServiceOptions, deps?: DshSpawnDeps) {
     this.opts = opts
+    const baseSpawnEnv = deps?.spawnEnv ?? (() => refreshedEnv())
+    const extraEnv = opts.extraEnv ?? {}
+    const prependPath = (opts.prependPath ?? '').trim()
+    const hasExtraEnv = Object.keys(extraEnv).length > 0
+    const spawnEnv = (): NodeJS.ProcessEnv => {
+      const base = baseSpawnEnv()
+      if (!hasExtraEnv && prependPath === '') return base
+      const env: NodeJS.ProcessEnv = { ...base, ...extraEnv }
+      if (prependPath !== '') {
+        // Windows 的进程环境可能只有 PATH、只有 Path，或两者都有；两处都写，libuv/子进程
+        // 无论读哪个键都能命中本插件管理的 Node。父进程原有项按顺序保留在后面。
+        const current = env.PATH ?? env.Path ?? ''
+        env.PATH = `${prependPath}${delimiter}${current}`
+        if (process.platform === 'win32') env.Path = env.PATH
+      }
+      return env
+    }
     this.deps = {
       probe: deps?.probe ?? ((ep) => defaultProbe(ep, opts.probeTimeoutMs)),
       spawnProcess: deps?.spawnProcess ?? defaultSpawnProcess,
       // v2.8.11：spawn 环境（合并 PATH）。缺省实现走 exec-env；测试注入以锁定「服务必须带合并 PATH」
-      spawnEnv: deps?.spawnEnv ?? (() => refreshedEnv()),
+      spawnEnv,
       // v2.8.11：拉起前抓一次登录 shell 的真实 PATH（Windows 空操作；POSIX 有界 + 记忆化）
       prepareEnv: deps?.prepareEnv ?? (() => prepareExecEnvAsync()),
       acquirePort: deps?.acquirePort ?? ((p, managed) => acquirePort(p, managed)),
@@ -1288,16 +1404,30 @@ export class DshServiceManager {
   }
 
   /**
+   * 动态更新启动行为（v3.2.0）：只改内存选项，不 dispose/不重启当前进程。
+   * 设置页的「离线时自动启动 / 进程独立常驻 / 启动等待时间」因此无需停掉正在运行的任务；
+   * detached 对当前已存在的子进程在下次 dispose 时按新值生效。
+   */
+  updateRuntimeOptions(next: { autoStart?: boolean; detached?: boolean; readyTimeoutMs?: number }): void {
+    if (typeof next.autoStart === 'boolean') this.opts.autoStart = next.autoStart
+    if (typeof next.detached === 'boolean') this.opts.detached = next.detached
+    if (typeof next.readyTimeoutMs === 'number' && Number.isFinite(next.readyTimeoutMs) && next.readyTimeoutMs >= 1000) {
+      this.readyTimeoutMs = next.readyTimeoutMs
+    }
+  }
+
+  /**
    * 确保服务在线：先探活，离线时按 autoStart 决定启动并轮询等待就绪。
+   * `forceStart=true` 用于用户显式操作（唤醒 / 重启 / 重连）：即使关闭了「离线时自动启动」也启动这一次。
    * 返回最终服务状态（online / failed）。
    * v2.6.0：拉起前经 acquirePort 裁决端口——只清受管残留；被外部 DSH（如 desktop 实例）
    * 占用时明确失败并提示改端口，**绝不**终止外部实例（多 profile 协同底线）。
    */
-  async ensureOnline(): Promise<DshServiceState> {
+  async ensureOnline(forceStart = false): Promise<DshServiceState> {
     if (await this.probe()) {
       return { kind: 'online' }
     }
-    if (!this.opts.autoStart) {
+    if (!this.opts.autoStart && !forceStart) {
       return { kind: 'failed', message: t('svc.ensureOffline', this.i18nVars()) }
     }
     // v2.8.11：拉起前准备执行环境——POSIX 上抓登录 shell 的真实 PATH（`$SHELL -ilc 'printf %s "$PATH"'`），

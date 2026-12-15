@@ -1,9 +1,10 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- Node builtin APIs (os/path) are fully typed by the local tsconfig; the review scanner runs without Node type declarations and flags them as any. */
 import { addIcon, App, Editor, getLanguage, MarkdownView, Modal, Notice, Plugin, Setting } from 'obsidian'
+import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { prewarmLoginShellPath } from './exec-env'
-import { applyNoOpenAdaptive, DshServiceManager, detectStartupCommand, ensureProfile, killDshProcesses, killPortOwner, probeBridgeInjected, probeNoOpenSupportAsync, probePanelNeedsAuth, repoStartupTail } from './service-manager'
+import { applyNoOpenAdaptive, DshServiceManager, detectStartupCommand, ensureProfile, killDshProcesses, killPortOwner, listDshProcesses, portOwnerPids, probeBridgeInjected, probeNoOpenSupportAsync, probePanelNeedsAuth, repoStartupTail, type DshProcessInfo, type DshServiceState } from './service-manager'
 import { adaptedRangeLabel, compatIssue, DSH_ADAPTED_MAX_TESTED, fallbackTargetFor, judgeDshCompat, repairCapabilityLimited, type BridgeHealth, type CompatSnapshot, type DshCompatLevel } from './compat'
 import { runSeamScan, seamLineFor, seamScanApplicable, COMPAT_BASELINE_VERSION, type SeamScanResult } from './compat-diff'
 import { CompatNoticeModal } from './compat-modal'
@@ -14,16 +15,28 @@ import { installModeFor, migrateBridgeMode, normalizeBridgeInputMode } from './b
 import { DshView, DSH_VIEW_TYPE } from './view'
 import { defaultCandidates, detectDshConfig, isDshRepo, locateDshRepoDir } from './detector'
 import { checkCliUpdate, checkDshUpdates, checkPluginUpdate, classifyDshTarget, compareVersions, gateByRelease, getCliDshVersion, getLocalDshVersion, pullCliUpdate, pullDshUpdates, type UpdateCheckResult } from './updater'
-import { AUTO_FIXABLE_KINDS, aedRecovery, exitSafeMode as exitSafeModeTool, removeBundleDisableBlocks, runAedSafe as runAedSafeTool, setAedProfile, verifyDshBootAsync, type BootFailureKind } from './aed'
-import { AedBootModal } from './aed-modal'
 import { InstallProgressModal, UpdatingModal } from './install-progress-modal'
 import { DEFAULT_DSH_REPO_URL, installDsh, startupCommandForInstall } from './installer'
-import { backupBeforeUpgrade, backupDshData, countSessionLogs, defaultCleanupBackupDir, formatBytes, restoreDshData, uninstallGlobalCli, wipeDshRuntime } from './cleanup'
-import { CleanReinstallModal } from './cleanup-modal'
-import { SessionRepairModal } from './session-repair-modal'
+import { backupBeforeUpgrade, backupDshData, countSessionLogs, defaultCleanupBackupDir, defaultManualBackupDir, formatBytes, restoreDshData, uninstallGlobalCli, wipeDshRuntime } from './cleanup'
+import { CleanReinstallModal, CleanupResultModal } from './cleanup-modal'
+import { backupAndRepairDshData, type BackupRepairResult, type DshRepairProgress } from './backup-repair'
+import { BackupRepairConfirmModal, BackupRepairResultModal } from './backup-repair-modal'
 import { listSessions, resolveTargetSession, resetDshApiSession, sendTextToSession } from './dsh-api'
 import { StartupProfiler } from './startup-profiler'
 import { type BridgeInstallMode, bridgePackageDir, dshProfileDir, embedFrameUrl, hotkeyToPassthroughKey, isBridgeInstalled, writeBridgeFiles } from './bridge'
+import { removeBridgeInstall } from './bridge-toggle'
+import { BridgeDisableModal } from './bridge-info-modal'
+import { expandDshHomePath, resolveDshHome } from './dsh-home'
+import { buildVaultStatePayload, clearActiveFileState, formatVaultMention, isActiveFileExtension, makeActiveFileState, writeActiveFileState, type VaultFileInput } from './active-file'
+import {
+  applyNodeRuntimeToProcess,
+  ensureNodeRuntime,
+  readDshNodeEngines,
+  type NodeRuntime,
+} from './node-runtime'
+import { nodeRequirementForDsh, satisfiesNodeRange } from './node-version'
+import { TaskProgressModal } from './task-progress-modal'
+import { KillDshModal } from './kill-dsh-modal'
 import { diagDirCandidates, diagLog } from './diag'
 import { INJECT_LIMITS, clearStorm, inspectLedger, readStorm } from './inject-ledger'
 import { PluginChangelogModal } from './changelog'
@@ -82,6 +95,7 @@ class ConfirmModal extends Modal {
 
   onOpen(): void {
     const { contentEl } = this
+    contentEl.addClass('dsh-confirm-modal')
     contentEl.createEl('h3', { text: this.opts.title })
     contentEl.createEl('p', { text: this.opts.body })
     if (this.opts.danger) {
@@ -107,6 +121,9 @@ class ConfirmModal extends Modal {
 
 /** 询问安装目录的对话框（一键安装前确认用户意向路径）。 */
 class InstallPathModal extends Modal {
+  /** 只结算一次：按钮、Enter、Esc / 右上角关闭都走同一个 Promise，避免调用方永久挂起。 */
+  private settled = false
+
   constructor(
     app: App,
     private readonly opts: {
@@ -119,33 +136,61 @@ class InstallPathModal extends Modal {
     super(app)
   }
 
+  private cancelOnce(): void {
+    if (this.settled) return
+    this.settled = true
+    this.opts.onCancel()
+  }
+
+  private confirmOnce(input: HTMLInputElement): void {
+    if (this.settled) return
+    const dir = input.value.trim()
+    if (dir === '') {
+      new Notice(t('notice.installDirEmpty'), 6000)
+      input.focus()
+      return
+    }
+    this.settled = true
+    this.close()
+    this.opts.onConfirm(dir)
+  }
+
   onOpen(): void {
     const { contentEl } = this
+    contentEl.addClass('dsh-confirm-modal')
     contentEl.createEl('h3', { text: this.opts.title })
     contentEl.createEl('p', { text: t('modal.installDesc') })
+    contentEl.createEl('label', { text: t('modal.installPathLabel'), cls: 'dsh-field-label' })
     const input = contentEl.createEl('input', { type: 'text', value: this.opts.defaultPath, cls: 'dsh-path-input' })
+    contentEl.createEl('p', { text: t('modal.installPathHint'), cls: 'dsh-modal-hint' })
+    window.setTimeout(() => {
+      input.focus()
+      input.select()
+    }, 0)
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
-        this.close()
-        this.opts.onConfirm(input.value)
+        this.confirmOnce(input)
       }
     })
     new Setting(contentEl)
       .addButton((b) =>
         b.setButtonText(t('modal.cancel')).onClick(() => {
+          if (this.settled) return
+          this.settled = true
           this.close()
           this.opts.onCancel()
         }),
       )
       .addButton((b) =>
         b.setButtonText(t('modal.installStart')).setCta().onClick(() => {
-          this.close()
-          this.opts.onConfirm(input.value)
+          this.confirmOnce(input)
         }),
       )
   }
 
   onClose(): void {
+    // Esc / 右上角关闭：按取消结算，保证调用方 Promise 一定 resolve
+    this.cancelOnce()
     this.contentEl.empty()
   }
 }
@@ -232,16 +277,31 @@ export default class DshHarnessPlugin extends Plugin {
   private lastProfilerCommit = 0
   /** 启动耗时打点器（onload → 探测 → 启动 → 就绪；写入插件数据目录）。 */
   private profiler: StartupProfiler | null = null
-  /** AED 启动校验的一次性修复守卫：同一轮 AED 流程内只允许弹窗修复一次，避免循环弹窗。 */
-  private aedBootFixUsed = false
+  /** v3.2.0：当前关联到 DSH 的 Obsidian 笔记（绝对路径）；空串=未关联。 */
+  private activeNotePath = ''
+  /** v3.2.0：当前笔记状态写入去抖定时器。 */
+  private activeFileSyncTimer: number | null = null
+  /** v3.2.0：发给 DSH 页面的 Vault 状态（@ 原生候选源）去抖定时器与去重键。 */
+  private vaultStateSyncTimer: number | null = null
+  private lastVaultStateKey = ''
+  /** v3.2.0：已确认可用的匹配 Node 运行时（服务启动/安装共用）。 */
+  private nodeRuntime: NodeRuntime | null = null
+  /** v3.2.0：一键备份与修复进行中（防重复点击）。 */
+  private backupRepairRunning = false
+  /** v3.2.0：用户显式结束了 DSH 进程并希望保持停止（面板不自动拉起，直到点唤醒/重启）。 */
+  private dshSuspended = false
 
   async onload(): Promise<void> {
     this.profiler = new StartupProfiler(this.manifest.dir ?? '.')
     this.profiler.mark('onload')
     await this.loadSettings()
     applyLocale(this.settings.language, this.settings.language === 'auto' ? this.detectSystemLanguage() : undefined)
+    // v3.2.0：先用上次确认的 Node 运行时（若仍存在）构建服务环境；随后后台离线探测本机/便携 Node
+    this.nodeRuntime = this.cachedNodeRuntime()
+    if (this.nodeRuntime !== null) applyNodeRuntimeToProcess(this.nodeRuntime)
     this.buildService()
     this.profiler.mark('settings-ready')
+    void this.initNodeRuntime()
 
     // 注册 DeepSeek 官方鲸鱼图标（模块级 addIcon API，非 Plugin 方法——v1.0.7 曾误用 this.addIcon 导致加载崩溃）
     addIcon('dsh-logo', DSH_LOGO_SVG)
@@ -262,6 +322,18 @@ export default class DshHarnessPlugin extends Plugin {
       editorCallback: (editor) => void this.sendSelectionToDsh(editor),
     })
 
+    this.addCommand({
+      id: 'reference-current-note',
+      name: t('cmd.referenceCurrentNote'),
+      callback: () => void this.referenceCurrentNote(),
+    })
+
+    this.addCommand({
+      id: 'stop-dsh-processes',
+      name: t('cmd.stopDsh'),
+      callback: () => void this.openKillDshModal(),
+    })
+
     // 编辑器右键菜单：发送选中文字（Claudian 式交互）
     this.registerEvent(
       this.app.workspace.on('editor-menu', (menu, editor) => {
@@ -274,6 +346,37 @@ export default class DshHarnessPlugin extends Plugin {
       }),
     )
 
+    // v3.2.0：监视 Obsidian 当前打开的笔记（桥接开启时写入 active-file.json 供 DSH 关联）
+    this.registerEvent(this.app.workspace.on('active-leaf-change', () => {
+      this.scheduleActiveFileSync()
+      this.scheduleVaultStateSync()
+    }))
+    this.registerEvent(this.app.workspace.on('file-open', () => {
+      this.scheduleActiveFileSync()
+      this.scheduleVaultStateSync()
+    }))
+    // 已打开笔记列表变化（分栏/关闭）时同步 @ 候选源
+    this.registerEvent(this.app.workspace.on('layout-change', () => this.scheduleVaultStateSync()))
+    // 外部修改（例如 DSH 工具写入）后刷新字数/状态，让运行时上下文与磁盘一致
+    const refreshIfActive = (file: { path: string }): void => {
+      const active = typeof this.app.workspace.getActiveFile === 'function' ? this.app.workspace.getActiveFile() : null
+      if (active !== null && active.path === file.path) this.scheduleActiveFileSync(400)
+    }
+    // 极旧的 Obsidian / 测试替身可能没有 vault 事件 API：缺失时跳过监视，不阻断插件加载
+    const vaultEvents = this.app.vault
+    if (vaultEvents && typeof vaultEvents.on === 'function') {
+      this.registerEvent(vaultEvents.on('modify', (file) => refreshIfActive(file)))
+      this.registerEvent(vaultEvents.on('delete', (file) => {
+        refreshIfActive(file)
+        this.scheduleVaultStateSync(400)
+      }))
+      this.registerEvent(vaultEvents.on('rename', (file) => {
+        refreshIfActive(file)
+        this.scheduleVaultStateSync(400)
+      }))
+      this.registerEvent(vaultEvents.on('create', () => this.scheduleVaultStateSync(400)))
+    }
+
     // 监听 DSH 面板 iframe 回传的桥接就绪消息（仅接受来自面板 iframe 的消息）
     this.registerDomEvent(window, 'message', (event: MessageEvent) => {
       const frame = this.currentFrame()
@@ -281,6 +384,12 @@ export default class DshHarnessPlugin extends Plugin {
         return
       }
       const data = (event.data ?? {}) as { type?: string; path?: string; key?: string; setDraft?: unknown; sd?: unknown }
+      // 桥接总开关关闭后忽略桥接脚本的任何上报/请求（旧页面里可能还残留脚本）
+      if (!this.settings.bridgeEnabled) {
+        // @ 候选源在关闭瞬间也要收到 enabled:false，避免旧页面继续展示 Obsidian 候选
+        if (data.type === 'dsh-vault-request') this.pushVaultState(true)
+        return
+      }
       if (data.type === 'dsh-bridge-ready') {
         this.bridgeReady = true
         this.bridgeReadyFrame = frame
@@ -295,6 +404,15 @@ export default class DshHarnessPlugin extends Plugin {
         this.postToFrame(frame, { type: 'dsh-kbd-cfg', keys: this.passthroughKeys() })
         // 桥接就绪：若为自动发送模式，同步注册选区监听（面板已开才工作）
         this.syncAutoSendRegistration()
+        // 桥接就绪后补写一次当前笔记关联（面板打开/重连期间可能错过 active-leaf-change）
+        this.scheduleActiveFileSync(0)
+        // 桥接就绪/页面重建：重置去重并下发 Vault 状态（原生 @ 候选源）
+        this.lastVaultStateKey = ''
+        this.pushVaultState(true)
+      }
+      if (data.type === 'dsh-vault-request') {
+        // 客户端半挂载/重连后主动拉取（避免错过 bridge-ready 的首帧）
+        this.pushVaultState(true)
       }
       if (data.type === 'dsh-bridge-client' || data.type === 'dsh-bridge-cap') {
         // v2.8.0：页面脚本（消费方）确认官方模型层写入可用 → 撤掉焦点门控（见 autoSendNow）。
@@ -388,10 +506,16 @@ export default class DshHarnessPlugin extends Plugin {
     this.settingsTab = new DshSettingTab(this.app, this)
     this.addSettingTab(this.settingsTab)
 
-    // 静默安装 DSH 前端桥接文件（幂等；变更时提示重启 DSH）
-    void this.installBridge()
-    // v2.4.4：桥接注入熔断（连续框选导致的注入风暴）——加载时检查并提示一次
-    this.reportInjectStormIfAny()
+    // 桥接总开关关闭时不写入补丁、不注入脚本、不检查注入台账（v3.2.0）
+    if (this.settings.bridgeEnabled) {
+      // 静默安装 DSH 前端桥接文件（幂等；变更时提示重启 DSH）
+      void this.installBridge()
+      // v2.4.4：桥接注入熔断（连续框选导致的注入风暴）——加载时检查并提示一次
+      this.reportInjectStormIfAny()
+    } else {
+      // 总开关为关闭：加载时确保补丁/链接确实处于摘除状态（幂等；失败不打扰）
+      removeBridgeInstall(this.dshHomeDir(), this.settings.profile)
+    }
     // DSH 版本自适应（后台非阻塞：`dsh web --help` 约 8 秒，不阻塞插件加载）
     this.ensureNoOpenAdaptive()
     // v2.6.0：启动后的两项后台体检——①本机 DSH 版本/桥接是否适配（不适配弹窗）；②按通道自动检查 DSH 更新。
@@ -413,7 +537,8 @@ export default class DshHarnessPlugin extends Plugin {
 
   /** 写入桥接文件；变更时提示需重启 DSH 服务生效。 */
   private installBridge(): void {
-    const result = writeBridgeFiles(undefined, this.manifest.version, this.settings.profile, this.bridgeInstallMode())
+    if (!this.settings.bridgeEnabled) return
+    const result = writeBridgeFiles(this.dshHomeDir(), this.manifest.version, this.settings.profile, this.bridgeInstallMode())
     if (result.error) {
       console.warn('[dsh-harness] 桥接安装失败:', result.error)
       return
@@ -430,8 +555,9 @@ export default class DshHarnessPlugin extends Plugin {
    * 若桥接已安装但内容有变，提示重启 DSH 服务生效。
    */
   private rewriteBridgeAfterUpdate(): void {
-    if (!isBridgeInstalled(undefined, this.settings.profile)) return
-    const result = writeBridgeFiles(undefined, this.manifest.version, this.settings.profile, this.bridgeInstallMode())
+    if (!this.settings.bridgeEnabled) return
+    if (!isBridgeInstalled(this.dshHomeDir(), this.settings.profile)) return
+    const result = writeBridgeFiles(this.dshHomeDir(), this.manifest.version, this.settings.profile, this.bridgeInstallMode())
     if (result.error) {
       console.warn('[dsh-harness] 更新后桥接重写失败:', result.error)
       return
@@ -445,7 +571,7 @@ export default class DshHarnessPlugin extends Plugin {
 
   /** 本机已有的 DSH profile 目录名（设置页下拉用）；`web` 与当前值恒在列内。 */
   listDshProfiles(): string[] {
-    const names = listProfiles(this.aedHomeDir())
+    const names = listProfiles(this.dshHomeDir())
     if (!names.includes('web')) names.unshift('web')
     if (!names.includes(this.settings.profile)) names.push(this.settings.profile)
     return names
@@ -478,7 +604,7 @@ export default class DshHarnessPlugin extends Plugin {
 
   /** 桥接两级健康度：文件层（补丁装没装）+ 页面层（DSH 实际吐出的 HTML 有没有桥接脚本）。 */
   async getBridgeHealth(): Promise<BridgeHealth> {
-    if (!isBridgeInstalled(undefined, this.settings.profile)) return 'not-installed'
+    if (!isBridgeInstalled(this.dshHomeDir(), this.settings.profile)) return 'not-installed'
     // 服务没在跑时不据页面判桥接坏（自动启动会拉起；此时判 'unknown' 免误报）
     const ep = this.endpoint()
     const auth = await probePanelNeedsAuth(ep)
@@ -502,12 +628,9 @@ export default class DshHarnessPlugin extends Plugin {
   }
 
   /**
-   * 等启动 token 就绪（AED 收尾校验专用，v2.8.6）。
-   * AED 的 safe/clear 之后必然重启 DSH，而 token 是**每进程新生成**、由启动输出打印后
-   * 从日志解析（见 service-manager.parseLaunchUrl，v2.4.0 起每次重读）。服务刚起来时日志
-   * 可能还没写出这一行；此时校验只能退回裸地址，而 0.1.2+ 裸 `GET /` 恒 401 ⇒ 每次 AED 后
-   * 都误弹「检测到 DSH 启动异常」。这里最多等 waitMs（每 800ms 重读一次），超时返回空串，
-   * 由 verifyDshBootAsync 按「无凭据」处理（<0.1.2 本来就没有 token，属正常路径）。
+   * 等启动 token 就绪（v2.8.6；重装后启动校验 / 复制 token 链接等路径共用）。
+   * token 每进程新生成、由启动输出打印后才可从日志解析（见 service-manager.parseLaunchUrl）。
+   * 服务刚起来时日志可能还没写出这一行；这里最多等 waitMs（每 800ms 重读一次），超时返回空串。
    */
   private async awaitLaunchToken(waitMs = 10000): Promise<string> {
     const deadline = Date.now() + waitMs
@@ -611,7 +734,7 @@ export default class DshHarnessPlugin extends Plugin {
 
   /**
    * 当前连接端点（v2.9.0）：设置 → `ServiceEndpoint` 的**唯一**派生点。
-   * 探活、netstat 端口占用识别、Node 侧 HTTP(S) 请求、iframe 首载、postMessage targetOrigin、AED 启动校验
+   * 探活、netstat 端口占用识别、Node 侧 HTTP(S) 请求、iframe 首载、postMessage targetOrigin、启动后桥接校验
    * 全部从这里取，不再各自拼 `127.0.0.1:<port>`。
    */
   private endpoint(): ServiceEndpoint {
@@ -742,11 +865,22 @@ export default class DshHarnessPlugin extends Plugin {
     // 诊断：端点与最终命令（自定义命令 vs 自动附加 flag 的分歧，只能在这行看出来）
     diagLog(this.diagDirs(), `service: endpoint=${endpointLabel(ep)} cmd=${startupCommand}`)
 
+    // v3.2.0：匹配的 Node 运行时注入（PATH 前置 + DSH_NODE_EXECUTABLE；POSIX 便携版补 NPM_CONFIG_PREFIX）
+    const runtime = this.nodeRuntime !== null && existsSync(this.nodeRuntime.nodeExe) ? this.nodeRuntime : null
+    const extraEnv: Record<string, string> = { DSH_HOME: this.dshHomeDir() }
+    if (runtime !== null) {
+      extraEnv.DSH_NODE_EXECUTABLE = runtime.nodeExe
+      if (runtime.managed && process.platform !== 'win32') extraEnv.NPM_CONFIG_PREFIX = dirname(runtime.binDir)
+    }
     this.service = new DshServiceManager({
       endpoint: ep,
       startupCommand,
       startupCwd,
       profile: this.settings.profile,
+      // v3.2.0：DSH_HOME 独立数据目录（设置 > 环境变量 > ~/.dsh）；显式传给子进程，
+      // 保证插件侧读写的 profile/桥接/备份目录与 DSH 进程实际使用的一致。
+      extraEnv,
+      ...(runtime !== null ? { prependPath: runtime.binDir } : {}),
       autoStart: this.settings.autoStart,
       detached: this.settings.detached,
       readyTimeoutMs: this.settings.readyTimeoutSec * 1000,
@@ -789,7 +923,7 @@ export default class DshHarnessPlugin extends Plugin {
   /**
    * v2.6.0：profile 设置项的变更副作用链（设置页防抖后调用）。
    * ① 白名单校验（非法值 → 提示并保持旧值）；② 与旧值相同 → 直接返回；
-   * ③ 落盘 + 同步 AED 文件层目标 profile；④ 代建 profile（`--from-default-profile web` 的 dump 分支，
+   * ③ 落盘；④ 代建 profile（`--from-default-profile web` 的 dump 分支，
    * 只创建不 boot；失败中止不装桥接——避免"无桥接白屏"假成功）；⑤ 装桥接到新 profile 目录；
    * ⑥ 重建 ServiceManager；⑦ 端口/自定义命令的共存性提示（只提示不改写用户命令）。
    */
@@ -807,11 +941,12 @@ export default class DshHarnessPlugin extends Plugin {
     }
     const next = raw
     if (next === this.settings.profile) return
+    // 旧 profile 的 active-file 状态不应带到新 profile
+    this.clearActiveFileContext()
     this.settings.profile = next
     await this.saveSettings()
-    setAedProfile(next)
     // ④ 代建 profile（web 免建）；失败 → 提示并保持新设置（用户可修正后重新保存）
-    const ensured = await ensureProfile(this.aedHomeDir(), next)
+    const ensured = await ensureProfile(this.dshHomeDir(), next)
     if (ensured.kind === 'failed') {
       new Notice(t('notice.profileCreateFail', { profile: next, err: ensured.error }), 15000)
       return
@@ -819,13 +954,16 @@ export default class DshHarnessPlugin extends Plugin {
     if (ensured.kind === 'created') {
       new Notice(t('notice.profileCreated', { profile: next }), 10000)
     }
-    // ⑤ 桥接装进新 profile（幂等；条目/包目录都在 profiles/<p>/ 下）
-    const bridge = writeBridgeFiles(undefined, this.manifest.version, next, this.bridgeInstallMode())
-    if (bridge.error) {
-      new Notice(t('settings.bridge.rewrite.fail', { err: bridge.error }), 12000)
+    // ⑤ 桥接装进新 profile（幂等；条目/包目录都在 profiles/<p>/ 下）；桥接总开关关闭时不写
+    if (this.settings.bridgeEnabled) {
+      const bridge = writeBridgeFiles(this.dshHomeDir(), this.manifest.version, next, this.bridgeInstallMode())
+      if (bridge.error) {
+        new Notice(t('settings.bridge.rewrite.fail', { err: bridge.error }), 12000)
+      }
     }
     // ⑥ 重建服务（新默认命令随之生成——仅当用户未自定义命令）
     this.reconfigureService()
+    this.scheduleActiveFileSync(0)
     // ⑦ 共存性提示
     if (next !== 'web') {
       if (this.settings.port === 3080) {
@@ -846,6 +984,16 @@ export default class DshHarnessPlugin extends Plugin {
       this.startupChecksTimer = null
     }
     this.unregisterAutoSend()
+    if (this.activeFileSyncTimer !== null) {
+      window.clearTimeout(this.activeFileSyncTimer)
+      this.activeFileSyncTimer = null
+    }
+    if (this.vaultStateSyncTimer !== null) {
+      window.clearTimeout(this.vaultStateSyncTimer)
+      this.vaultStateSyncTimer = null
+    }
+    this.lastVaultStateKey = ''
+    this.clearActiveFileContext()
     this.service?.dispose()
   }
 
@@ -873,6 +1021,9 @@ export default class DshHarnessPlugin extends Plugin {
     }
     // 打开面板后同步自动发送监听注册（面板已开才符合注册条件）
     this.syncAutoSendRegistration()
+    // v3.2.0：面板打开后关联当前笔记（iframe/桥接就绪后会再同步一次）
+    this.scheduleActiveFileSync(0)
+    this.scheduleVaultStateSync(0)
     // v2.3.0：取消「打开面板自动检测更新」——DSH ≥0.1.2 认证未适配前，自动弹窗会把用户引向不可用版本；
     // 更新检查改为仅在设置页手动点「检查更新」时进行（弹窗含红字不兼容警告）。
   }
@@ -966,7 +1117,7 @@ export default class DshHarnessPlugin extends Plugin {
       return false
     }
     const copied = await copyTextToClipboard(url)
-    new Notice(copied ? t('notice.tokenCopied') : t('notice.tokenCopyFail', { url }), copied ? 12000 : 18000)
+    new Notice(copied ? t('notice.tokenCopied') : t('notice.tokenCopyFail'), copied ? 12000 : 18000)
     return copied
   }
 
@@ -975,13 +1126,150 @@ export default class DshHarnessPlugin extends Plugin {
     return embedFrameUrl(this.service?.getLaunchUrl() ?? '', endpointOrigin(this.endpoint()))
   }
 
-  /** 打开会话格式修复弹窗（设置页 / 升级后预检发现不可读会话时调用；内部只读预检 + 显式点击才改写）。 */
-  openSessionRepair(): void {
-    new SessionRepairModal(this.app, this.aedHomeDir()).open()
+  // ---- v3.2.0：一键备份与修复（取代旧「会话修复」与 AED 入口）----
+
+  /** 设置页「一键备份并修复」入口：先确认（会短暂停服），再执行。 */
+  openBackupRepairModal(): void {
+    if (this.backupRepairRunning) {
+      new Notice(t('settings.backupRepair.btnBusy'), 6000)
+      return
+    }
+    const home = this.dshHomeDir()
+    new BackupRepairConfirmModal(this.app, {
+      home,
+      profile: this.settings.profile,
+      backupDirPreview: defaultManualBackupDir(home),
+      onConfirm: () => void this.runBackupAndRepair(),
+    }).open()
+  }
+
+  /** 进度回调 → 统一文案与百分比（阶段区间与后端实际顺序一致）。 */
+  private backupRepairProgressView(p: DshRepairProgress): { text: string; percent: number } {
+    const current = String(p.current ?? 0)
+    const total = String(p.total ?? 0)
+    switch (p.phase) {
+      case 'backup':
+        return { text: t('backupRepair.phase.backup'), percent: 8 }
+      case 'session-check': {
+        const ratio = p.total !== undefined && p.total > 0 ? (p.current ?? 0) / p.total : 0
+        return { text: t('backupRepair.phase.sessionCheck', { current, total }), percent: 10 + Math.min(20, Math.round(ratio * 20)) }
+      }
+      case 'session-repair': {
+        const ratio = p.total !== undefined && p.total > 0 ? (p.current ?? 0) / p.total : 0
+        return { text: t('backupRepair.phase.sessionRepair', { current, total }), percent: 30 + Math.min(40, Math.round(ratio * 40)) }
+      }
+      case 'session-recheck':
+        return { text: t('backupRepair.phase.sessionRecheck'), percent: 72 }
+      case 'config':
+        return { text: t('backupRepair.phase.config'), percent: 82 }
+      case 'done':
+        return { text: t('backupRepair.phase.done'), percent: 96 }
+      default:
+        return { text: t('backupRepair.phase.config'), percent: 82 }
+    }
+  }
+
+  /**
+   * 一键备份 + 修复执行体：
+   * 停服 → 持久手动备份（不被轮换覆盖）→ 聊天记录预检/修复/复核 → 配置校验/修复 → 重启服务 → 结果弹窗。
+   * 即使备份/修复失败也尽力把停掉的服务拉回，避免用户留在离线状态。
+   */
+  async runBackupAndRepair(): Promise<void> {
+    if (this.backupRepairRunning) return
+    this.backupRepairRunning = true
+    const home = this.dshHomeDir()
+    const profile = this.settings.profile
+    const progress = new TaskProgressModal(this.app, {
+      title: t('backupRepair.progressTitle'),
+      description: t('backupRepair.progressDesc'),
+      initialStatus: t('backupRepair.phase.stop'),
+    })
+    progress.open()
+    let wasOnline = false
+    let result: BackupRepairResult | null = null
+    let thrown = ''
+    try {
+      try {
+        wasOnline = await this.service.probe()
+      } catch {
+        wasOnline = false
+      }
+      progress.update(t('backupRepair.phase.stop'), 2)
+      await this.killAllDshProcesses()
+      this.service?.dispose()
+      this.buildService()
+      this.resetAuthState()
+      result = await backupAndRepairDshData({
+        home,
+        profile,
+        ensureBridge: this.settings.bridgeEnabled,
+        bridgeVersion: this.manifest.version,
+        bridgeInstallMode: this.bridgeInstallMode(),
+        onProgress: (p) => {
+          const view = this.backupRepairProgressView(p)
+          progress.update(view.text, view.percent)
+        },
+      })
+    } catch (err) {
+      thrown = err instanceof Error ? err.message : String(err)
+    }
+
+    // 无论修复结果如何，服务已停：恢复重启（原在线或开了自动启动时），否则至少刷新面板
+    progress.update(t('backupRepair.phase.restart'), 97)
+    let restartError = ''
+    try {
+      this.reconfigureService()
+      this.resetAuthState()
+      if (wasOnline || this.settings.autoStart) {
+        const state = await this.service.ensureOnline()
+        if (state.kind !== 'online') restartError = state.message
+      }
+      await this.refreshView()
+      if (!this.settings.bridgeEnabled) this.clearActiveFileContext()
+      else this.scheduleActiveFileSync(0)
+    } catch (err) {
+      restartError = err instanceof Error ? err.message : String(err)
+    }
+
+    if (result === null) {
+      const err = thrown !== '' ? thrown : t('err.failed')
+      result = {
+        ok: false,
+        home,
+        profile,
+        backupDir: '',
+        backup: null,
+        sessions: null,
+        config: null,
+        error: err,
+        warnings: [],
+        startedAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
+      }
+    }
+    if (restartError !== '') {
+      result.warnings.push(t('notice.restartFailed', { msg: restartError }))
+      result.ok = false
+    }
+
+    progress.done()
+    progress.close()
+    this.backupRepairRunning = false
+    new BackupRepairResultModal(this.app, result).open()
+    refreshSettingTab(this.settingsTab)
   }
 
   /** 重连 DSH 服务：刷新所有已打开面板（重新探活并渲染）。 */
   async reconnectDsh(): Promise<void> {
+    this.dshSuspended = false
+    // 用户显式点「重连服务」：离线时启动这一次（不受 autoStart 开关限制）
+    if (this.isDshInstalled()) {
+      try {
+        await this.service.ensureOnline(true)
+      } catch {
+        // 失败由 refreshView 展示原因
+      }
+    }
     await this.refreshView()
     const online = this.isDshInstalled() ? await this.service.probe() : false
     new Notice(online ? t('notice.reconnected') : t('notice.notRunning'), 6000)
@@ -995,6 +1283,10 @@ export default class DshHarnessPlugin extends Plugin {
    * @param editor - 当前编辑器（提供选区位置）
    */
   async sendSelectionToDsh(editor: Editor | null): Promise<void> {
+    if (!this.settings.bridgeEnabled) {
+      new Notice(t('notice.bridgeMasterOff'), 6000)
+      return
+    }
     if (this.settings.bridgeToObsidian === 'off') {
       new Notice(t('notice.bridgeOff'), 6000)
       return
@@ -1038,7 +1330,7 @@ export default class DshHarnessPlugin extends Plugin {
       return
     }
     // 桥接未就绪：重建面板并轮询重试握手一次，仍失败才降级直发。
-    if (isBridgeInstalled(undefined, this.settings.profile) && (await this.reloadPanelAndWaitForBridge())) {
+    if (isBridgeInstalled(this.dshHomeDir(), this.settings.profile) && (await this.reloadPanelAndWaitForBridge())) {
       const frame2 = this.currentFrame()
       if (frame2) {
         await this.fillDraftAndNotify(frame2, message)
@@ -1129,7 +1421,7 @@ export default class DshHarnessPlugin extends Plugin {
    * 在设置变更、面板打开、桥接就绪时调用。
    */
   syncAutoSendRegistration(): void {
-    const want = this.settings.bridgeToObsidian === 'auto' && this.currentFrame() !== null
+    const want = this.settings.bridgeEnabled && this.settings.bridgeToObsidian === 'auto' && this.currentFrame() !== null
     if (want === this.autoSendRegistered) return
     if (want) {
       document.addEventListener('mouseup', this.onDocSelection)
@@ -1161,6 +1453,286 @@ export default class DshHarnessPlugin extends Plugin {
     if (this.autoSendTimer !== null) {
       window.clearTimeout(this.autoSendTimer)
       this.autoSendTimer = null
+    }
+  }
+
+  // ---- v3.2.0：当前打开笔记监视（桥接开启且面板打开时生效）----
+
+  /** 去抖同步当前笔记（active-leaf-change / file-open / 面板就绪时调用）。 */
+  scheduleActiveFileSync(delayMs = 250): void {
+    if (this.activeFileSyncTimer !== null) {
+      window.clearTimeout(this.activeFileSyncTimer)
+      this.activeFileSyncTimer = null
+    }
+    this.activeFileSyncTimer = window.setTimeout(() => {
+      this.activeFileSyncTimer = null
+      void this.syncActiveFileContext()
+    }, Math.max(0, delayMs))
+  }
+
+  /**
+   * 把当前 Obsidian 笔记的路径与体量写入 active-file.json（不写正文）。
+   * 仅当桥接开启、自动关联开启、DSH 面板已打开且当前文件是文本笔记时写入；不满足即清空状态。
+   */
+  private async syncActiveFileContext(): Promise<void> {
+    if (!this.settings.bridgeEnabled || !this.settings.activeFileContext || this.currentFrame() === null) {
+      this.clearActiveFileContext()
+      this.lastVaultStateKey = ''
+      this.pushVaultState(true)
+      return
+    }
+    const file = this.app.workspace.getActiveFile()
+    if (!file || !isActiveFileExtension(file.extension)) {
+      this.clearActiveFileContext()
+      return
+    }
+    const base = this.vaultRoot()
+    const abs = base === '' ? file.path : join(base, file.path)
+    try {
+      let text = ''
+      const view = this.app.workspace.getActiveViewOfType(MarkdownView)
+      if (view && view.file?.path === file.path && view.editor) {
+        text = view.editor.getValue()
+      } else {
+        text = await this.app.vault.cachedRead(file)
+      }
+      const state = makeActiveFileState({
+        path: abs,
+        relPath: file.path,
+        vaultRoot: base,
+        name: file.name,
+        text,
+        allowWrite: this.settings.activeNoteAllowWrite,
+      })
+      const written = writeActiveFileState(this.dshHomeDir(), this.settings.profile, state)
+      if (!written.ok) {
+        diagLog(this.diagDirs(), `active-file 写入失败：${written.error ?? 'unknown'}`)
+        return
+      }
+      this.activeNotePath = abs
+    } catch {
+      this.clearActiveFileContext()
+    }
+  }
+
+  /** 清空当前笔记关联（关面板/关桥接/关自动关联/卸载时调用）。 */
+  clearActiveFileContext(): void {
+    this.activeNotePath = ''
+    clearActiveFileState(this.dshHomeDir(), this.settings.profile)
+  }
+
+  /** 当前关联的笔记绝对路径（面板提示/调试用）；未关联返回空串。 */
+  getActiveNotePath(): string {
+    return this.activeNotePath
+  }
+
+  /** 设置页切换「自动关联当前笔记」后立即同步。 */
+  refreshActiveFileContext(): void {
+    this.scheduleActiveFileSync(0)
+    this.pushVaultState(true)
+  }
+
+  // ---- v3.2.0：原生 @ 候选源（Obsidian 侧状态下发）----
+
+  /** 把 Obsidian 文件对象收敛为 Vault 内文本笔记输入；非文本/无路径返回 null。 */
+  private vaultFileInputOf(file: { path?: unknown; basename?: unknown; extension?: unknown } | null | undefined): VaultFileInput | null {
+    if (!file || typeof file.path !== 'string' || file.path === '') return null
+    const path = file.path
+    const ext = typeof file.extension === 'string' && file.extension !== ''
+      ? file.extension
+      : (path.includes('.') ? path.slice(path.lastIndexOf('.') + 1) : '')
+    if (!isActiveFileExtension(ext)) return null
+    return { relPath: path, ...(typeof file.basename === 'string' && file.basename !== '' ? { basename: file.basename } : {}) }
+  }
+
+  /** 全库文本笔记目录（供 @ 菜单输入关键词时搜索；最多 5000 条，由 buildVaultStatePayload 截断）。 */
+  private vaultNoteInputs(): VaultFileInput[] {
+    const files = typeof this.app.vault.getFiles === 'function' ? this.app.vault.getFiles() : []
+    const out: VaultFileInput[] = []
+    for (const f of files) {
+      const input = this.vaultFileInputOf(f)
+      if (input !== null) out.push(input)
+    }
+    return out
+  }
+
+  /** 当前已打开的 Markdown 叶子（去重，最多 40 条）。 */
+  private openVaultNoteInputs(): VaultFileInput[] {
+    const leaves = typeof this.app.workspace.getLeavesOfType === 'function' ? this.app.workspace.getLeavesOfType('markdown') : []
+    const out: VaultFileInput[] = []
+    const seen = new Set<string>()
+    for (const leaf of leaves) {
+      const file = (leaf.view as unknown as { file?: { path?: unknown; basename?: unknown; extension?: unknown } }).file
+      const input = this.vaultFileInputOf(file)
+      if (input === null || seen.has(input.relPath)) continue
+      seen.add(input.relPath)
+      out.push(input)
+      if (out.length >= 40) break
+    }
+    return out
+  }
+
+  /** 构造当前 Vault 状态（不含正文）。桥接关闭时发送空状态。 */
+  private buildVaultState(): ReturnType<typeof buildVaultStatePayload> {
+    if (!this.settings.bridgeEnabled) {
+      return buildVaultStatePayload({
+        enabled: false,
+        vaultRoot: '',
+        active: null,
+        open: [],
+        notes: [],
+        attach: false,
+        allowWrite: false,
+      })
+    }
+    const activeFile = typeof this.app.workspace.getActiveFile === 'function' ? this.app.workspace.getActiveFile() : null
+    return buildVaultStatePayload({
+      enabled: true,
+      vaultRoot: this.vaultRoot(),
+      active: this.vaultFileInputOf(activeFile),
+      open: this.openVaultNoteInputs(),
+      notes: this.vaultNoteInputs(),
+      attach: this.settings.activeFileContext,
+      allowWrite: this.settings.activeNoteAllowWrite,
+    })
+  }
+
+  /** 去抖向上行 Vault 状态（切换/打开笔记、文件增删改名、布局变化）。 */
+  scheduleVaultStateSync(delayMs = 250): void {
+    if (this.vaultStateSyncTimer !== null) {
+      window.clearTimeout(this.vaultStateSyncTimer)
+      this.vaultStateSyncTimer = null
+    }
+    this.vaultStateSyncTimer = window.setTimeout(() => {
+      this.vaultStateSyncTimer = null
+      this.pushVaultState()
+    }, Math.max(0, delayMs))
+  }
+
+  /** 向面板 iframe 发送当前 Vault 状态（供客户端半注册原生 `@` 候选源）。 */
+  pushVaultState(force = false): void {
+    const frame = this.currentFrame()
+    if (!frame) return
+    const state = this.buildVaultState()
+    const key = JSON.stringify({ ...state, updatedAt: 0 })
+    if (!force && key === this.lastVaultStateKey) return
+    this.lastVaultStateKey = key
+    this.postToFrame(frame, { type: 'dsh-vault-state', state })
+  }
+
+  /**
+   * 命令「引用当前笔记（@ 到 DSH）」：把当前笔记的 DSH 原生文件 mention（`@"绝对路径"`）
+   * 填入聊天框（不自动发送，用户再写要求）。桥接不可用时只提示，不静默发消息。
+   * 这样无需依赖 DSH 客户端半的原生 @ 工作区索引，也能在任意会话工作区用 @ 引用 Vault 笔记。
+   */
+  async referenceCurrentNote(): Promise<void> {
+    if (!this.settings.bridgeEnabled) {
+      new Notice(t('notice.bridgeMasterOff'), 6000)
+      return
+    }
+    const file = this.app.workspace.getActiveFile()
+    if (!file || !isActiveFileExtension(file.extension)) {
+      new Notice(t('notice.referenceNoFile'), 6000)
+      return
+    }
+    const base = this.vaultRoot()
+    const abs = base === '' ? file.path : join(base, file.path)
+    const mention = formatVaultMention(abs)
+    if (mention === '') {
+      new Notice(t('notice.referenceBadPath'), 8000)
+      return
+    }
+    const text = `${mention} `
+    const hot = this.hotReadyFrame()
+    if (hot) {
+      await this.fillDraftAndNotify(hot, text)
+      return
+    }
+    await this.openView()
+    const frame = this.currentFrame()
+    if (frame && (await this.ensureBridgeReady(frame, 2500))) {
+      await this.fillDraftAndNotify(frame, text)
+      return
+    }
+    if (isBridgeInstalled(this.dshHomeDir(), this.settings.profile) && (await this.reloadPanelAndWaitForBridge())) {
+      const frame2 = this.currentFrame()
+      if (frame2) {
+        await this.fillDraftAndNotify(frame2, text)
+        return
+      }
+    }
+    new Notice(t('notice.referenceBridgeNotReady'), 10000)
+  }
+
+  // ---- v3.2.0：匹配 DSH engines.node 的 Node 运行时（自动准备；随一键配置/重装/更新，不设独立 UI 入口）----
+
+  /** 读取上次持久化的 Node 运行时（仅接受结构完整且可执行文件仍存在的记录）。 */
+  private cachedNodeRuntime(): NodeRuntime | null {
+    const r = this.settings.nodeRuntime
+    if (r === undefined || r === null || typeof r !== 'object') return null
+    if (typeof r.nodeExe !== 'string' || r.nodeExe === '' || typeof r.binDir !== 'string' || r.binDir === '') return null
+    if (typeof r.version !== 'string' || r.version === '') return null
+    if (!existsSync(r.nodeExe)) return null
+    // 兼容上界变化（如 0.2.2 → 0.3.0）后，旧持久化 Node 可能已不满足新 engines：不能继续注入
+    try {
+      const { range } = this.nodeRequirementInfo()
+      if (!satisfiesNodeRange(r.version, range)) return null
+    } catch {
+      return null
+    }
+    return r
+  }
+
+  /** 当前默认目标 DSH 版本对应的 Node 需求（安装树能读 engines 时优先，回退离线表）。 */
+  private nodeRequirementInfo(): { dshVersion: string; range: string } {
+    const engines = readDshNodeEngines(this.settings.installDir || '')
+    const requirement = nodeRequirementForDsh(DSH_ADAPTED_MAX_TESTED, { engines })
+    return { dshVersion: DSH_ADAPTED_MAX_TESTED, range: requirement.range }
+  }
+
+  /**
+   * 启动后的离线 Node 解析：复用已持久化/便携/本机满足范围的 Node，不联网下载。
+   * 只有解析结果发生变化时才重建离线服务；服务已在线时不打断（token 会丢）。
+   */
+  private async initNodeRuntime(): Promise<void> {
+    try {
+      const r = await ensureNodeRuntime({
+        dshVersion: DSH_ADAPTED_MAX_TESTED,
+        installDir: this.settings.installDir || undefined,
+        offline: true,
+      })
+      if (!r.ok || r.runtime === undefined) {
+        // 离线解析不到满足当前范围的本机/便携 Node：若内存里还留着旧 runtime（不满足新范围），
+        // 清掉并记录，避免后续服务继续用不匹配的 Node 启动。
+        const cur = this.nodeRuntime
+        if (cur !== null) {
+          try {
+            const { range } = this.nodeRequirementInfo()
+            if (!satisfiesNodeRange(cur.version, range)) {
+              this.nodeRuntime = null
+              diagLog(this.diagDirs(), `Node runtime v${cur.version} 不满足 ${range}，已停用；请重新运行一键配置/重装 DSH`)
+            }
+          } catch {
+            // 忽略
+          }
+        }
+        return
+      }
+      const prev = this.nodeRuntime
+      const changed = prev === null || prev.nodeExe !== r.runtime.nodeExe || prev.version !== r.runtime.version
+      this.nodeRuntime = r.runtime
+      this.settings.nodeRuntime = r.runtime
+      applyNodeRuntimeToProcess(r.runtime)
+      if (changed) {
+        await this.saveSettings()
+        try {
+          if (!(await this.service.probe())) this.buildService()
+        } catch {
+          // 探活失败时保持现状
+        }
+      }
+    } catch {
+      // 离线解析失败不影响启动；一键配置/重装 DSH 时会联网准备匹配的 Node
     }
   }
 
@@ -1212,7 +1784,7 @@ export default class DshHarnessPlugin extends Plugin {
   /** 自动发送实际注入（仅 Markdown 编辑器；桥接未就绪/面板已关时跳过）。v2.3.3 原版，v2.4.3 回退。 */
   private autoSendNow(): void {
     const frame = this.currentFrame()
-    if (!frame || !this.bridgeReady || this.settings.bridgeToObsidian !== 'auto') {
+    if (!frame || !this.settings.bridgeEnabled || !this.bridgeReady || this.settings.bridgeToObsidian !== 'auto') {
       return
     }
     // v2.8.0（setDraft 设计 P2）：`noFocusWrite`＝页面脚本已确认官方 `setDraft` 可用。
@@ -1376,11 +1948,73 @@ export default class DshHarnessPlugin extends Plugin {
   }
 
   /** 桥接状态摘要（设置页展示用）。 */
-  getBridgeStatus(): { installed: boolean; ready: boolean } {
+  getBridgeStatus(): { enabled: boolean; installed: boolean; ready: boolean } {
     return {
-      installed: isBridgeInstalled(undefined, this.settings.profile),
+      enabled: this.settings.bridgeEnabled,
+      installed: isBridgeInstalled(this.dshHomeDir(), this.settings.profile),
       ready: this.bridgeReady,
     }
+  }
+
+  /**
+   * 关闭桥接（用户主动点总开关触发）：先弹窗说明「关闭即失去哪些插件功能」，
+   * 确认后才摘除补丁与包链接；取消时什么都不做，总开关保持开启。
+   */
+  requestDisableBridge(): void {
+    new BridgeDisableModal(this.app, async () => {
+      await this.applyBridgeEnabled(false)
+    }).open()
+  }
+
+  /**
+   * 应用桥接总开关（v3.2.0）。
+   * - 关闭：落盘设置 false → 摘除补丁条目与 node_modules 链接 → 停用宿主侧全部桥接入口；
+   *   DSH 服务内存里仍加载着旧插件，需重启服务彻底卸载（界面提示）。
+   * - 开启：落盘 true → 写回桥接文件 → 提示重启；若写入失败则回退为关闭，避免「看起来开了但没装」。
+   */
+  async applyBridgeEnabled(enabled: boolean): Promise<void> {
+    if (this.settings.bridgeEnabled === enabled) return
+    if (!enabled) {
+      this.settings.bridgeEnabled = false
+      await this.saveSettings()
+      const r = removeBridgeInstall(this.dshHomeDir(), this.settings.profile)
+      if (r.error !== undefined && !r.removedEntry) {
+        // 补丁条目没摘掉：回退开关，避免下次启动仍加载桥接而界面声称已关闭
+        this.settings.bridgeEnabled = true
+        await this.saveSettings()
+        new Notice(t('settings.bridge.rewrite.fail', { err: r.error }), 12000)
+        refreshSettingTab(this.settingsTab)
+        return
+      }
+      this.bridgeReady = false
+      this.bridgeReadyFrame = null
+      this.lastDraftFrame = null
+      this.lastDraftText = ''
+      this.lastAutoInjected = false
+      this.unregisterAutoSend()
+      this.clearActiveFileContext()
+      // 清掉可能残留的待写入草稿与选区守卫
+      this.pendingAutoDraft = null
+      this.selectionDirtyWhileInFrame = false
+      new Notice(r.error !== undefined ? t('settings.bridge.rewrite.fail', { err: r.error }) : t('notice.bridgeDisabled'), 10000)
+      refreshSettingTab(this.settingsTab)
+      return
+    }
+    this.settings.bridgeEnabled = true
+    await this.saveSettings()
+    const r = writeBridgeFiles(this.dshHomeDir(), this.manifest.version, this.settings.profile, this.bridgeInstallMode())
+    if (r.error !== undefined) {
+      this.settings.bridgeEnabled = false
+      await this.saveSettings()
+      new Notice(t('settings.bridge.rewrite.fail', { err: r.error }), 12000)
+      refreshSettingTab(this.settingsTab)
+      return
+    }
+    new Notice(t('notice.bridgeEnabled'), 10000)
+    this.scheduleActiveFileSync(0)
+    this.lastVaultStateKey = ''
+    this.pushVaultState(true)
+    refreshSettingTab(this.settingsTab)
   }
 
   /** 主动探测桥接是否已加载（设置页展示用）：向面板发 ping 并短暂等待 ready。 */
@@ -1392,9 +2026,91 @@ export default class DshHarnessPlugin extends Plugin {
     return this.ensureBridgeReady(frame, 800)
   }
 
-  /** DSH 主目录（传给 AED 工具的 $DSH_HOME 定位）。 */
-  aedHomeDir(): string {
-    return (process.env.DSH_HOME ?? '').trim() || join(homedir(), '.dsh')
+  /**
+   * 生效的 DSH 主目录（v3.2.0）：插件设置 `dshHome` > 环境变量 DSH_HOME > 默认 `~/.dsh`。
+   * 所有 profile/桥接/备份/清理/会话路径都必须走这里，保证与启动 DSH 时注入的 DSH_HOME 一致。
+   */
+  dshHomeDir(): string {
+    return resolveDshHome(this.settings.dshHome)
+  }
+
+  /**
+   * 用户点击「应用并重启」切换 DSH_HOME：先校验、弹确认（会重启服务、新目录不共享旧数据），
+   * 确认后落盘并切换。
+   */
+  requestDshHomeChange(nextRaw: string): void {
+    const raw = String(nextRaw ?? '').trim()
+    const nextSetting = raw === '' ? '' : expandDshHomePath(raw)
+    if (nextSetting !== '' && (nextSetting.includes('\0') || (existsSync(nextSetting) && !statSync(nextSetting).isDirectory()))) {
+      new Notice(t('settings.dshHome.fail', { err: t('settings.dshHome.invalid') }), 10000)
+      return
+    }
+    const cur = this.dshHomeDir()
+    const next = resolveDshHome(nextSetting)
+    if (nextSetting === this.settings.dshHome || next === cur) {
+      new Notice(t('settings.dshHome.same'), 6000)
+      return
+    }
+    new ConfirmModal(this.app, {
+      title: t('settings.dshHome.confirmTitle'),
+      body: t('settings.dshHome.confirmBody', { cur, next }),
+      danger: t('settings.dshHome.warn'),
+      confirmText: t('settings.dshHome.apply'),
+      onConfirm: async () => {
+        await this.applyDshHomeChange(nextSetting)
+      },
+    }).open()
+  }
+
+  /**
+   * 应用 DSH_HOME 切换：保存设置 → 新目录确保 profile/桥接 → 重建服务并重启 → 刷新面板。
+   * 前置步骤（profile/桥接落盘）失败时回退设置，避免插件与 DSH 进程指向不同目录。
+   */
+  async applyDshHomeChange(nextSetting: string): Promise<{ ok: boolean; error?: string }> {
+    const prevSetting = this.settings.dshHome
+    const prevHome = this.dshHomeDir()
+    const nextHome = resolveDshHome(nextSetting)
+    if (nextHome === prevHome) {
+      new Notice(t('settings.dshHome.same'), 6000)
+      return { ok: true }
+    }
+    let wasOnline = false
+    try {
+      wasOnline = await this.service.probe()
+    } catch {
+      wasOnline = false
+    }
+    this.settings.dshHome = nextSetting
+    await this.saveSettings()
+    try {
+      if (this.settings.profile !== 'web') {
+        const ensured = await ensureProfile(nextHome, this.settings.profile)
+        if (ensured.kind === 'failed') throw new Error(ensured.error)
+      }
+      if (this.settings.bridgeEnabled) {
+        const bridge = writeBridgeFiles(nextHome, this.manifest.version, this.settings.profile, this.bridgeInstallMode())
+        if (bridge.error !== undefined) throw new Error(bridge.error)
+      }
+      this.reconfigureService()
+      this.resetAuthState()
+      if (wasOnline || this.settings.autoStart) {
+        await this.doRestart()
+      } else {
+        await this.refreshView()
+      }
+      this.scheduleActiveFileSync(0)
+      new Notice(t('settings.dshHome.done', { path: nextHome }), 10000)
+      refreshSettingTab(this.settingsTab)
+      return { ok: true }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      this.settings.dshHome = prevSetting
+      await this.saveSettings()
+      this.reconfigureService()
+      new Notice(t('settings.dshHome.fail', { err: msg }), 12000)
+      refreshSettingTab(this.settingsTab)
+      return { ok: false, error: msg }
+    }
   }
 
   /**
@@ -1406,7 +2122,7 @@ export default class DshHarnessPlugin extends Plugin {
    */
   private reportInjectStormIfAny(): void {
     try {
-      const dir = bridgePackageDir(dshProfileDir(this.settings.profile, this.aedHomeDir()))
+      const dir = bridgePackageDir(dshProfileDir(this.settings.profile, this.dshHomeDir()))
       // v2.8.7：「台账不存在」与「台账读坏了」是两回事——后者意味着注入去重与限流已静默失效，
       // 而 loadLedger 只会退回空台账、看上去一切正常；必须在诊断日志里留一行，否则真机遇到
       // 注入风暴时插件和日志都会说"没投过"。
@@ -1424,126 +2140,136 @@ export default class DshHarnessPlugin extends Plugin {
   }
 
   /**
-   * AED 动作（safe/clear/恢复）成功并重启服务后的统一收尾：
-   * 校验 DSH 启动健康（页面注入 marker），失败时弹窗告知「错误类型 / 判断 / 建议动作」，
-   * 询问用户是否执行一次性修复；修复后若仍为同类错误，不循环弹窗，提示改用其他 harness。
-   * 校验与修复有耗时（页面抓取约数秒），以 Notice 提示用户。
+   * 用户显式结束 DSH 进程的入口（v3.2.0）：先枚举当前 DSH 进程与端口状态，再弹确认框。
+   * 仅枚举/弹窗，不杀进程；用户确认后由 killDshProcessesAction 执行。
    */
-  private async aedFinishWithVerify(
-    home: string,
-    result: { ok: boolean; message: string },
-  ): Promise<{ ok: boolean; message: string }> {
-    if (!result.ok) return result
-    new Notice(`${t('aed.bootVerify')} ${t('aed.takesTime')}`, 8000)
-    const check = await verifyDshBootAsync(this.endpoint(), await this.awaitLaunchToken())
-    if (check.ok) {
-      return { ok: true, message: `${result.message} ${t('aed.bootVerifyOk')}` }
+  async openKillDshModal(): Promise<void> {
+    let processes: DshProcessInfo[] = []
+    try {
+      processes = await listDshProcesses()
+    } catch {
+      processes = []
     }
-    // 已尝试过一次修复：不再弹窗（避免同类错误循环），提示改用其他 harness
-    if (this.aedBootFixUsed) {
-      return { ok: false, message: `${result.message} ${t('aed.fix.fail')} ${t('aed.otherHarness')}` }
+    let online = false
+    try {
+      online = await this.service.probe()
+    } catch {
+      online = false
     }
-    const kind: BootFailureKind = check.kind ?? 'other'
-    new AedBootModal(this.app, {
-      kind,
-      detail: check.detail ?? '',
-      autoFixable: AUTO_FIXABLE_KINDS.has(kind),
-      // v2.3.0：认证类（DSH ≥0.1.2）给出捕获到的带 token 链接，引导到系统浏览器（面板内嵌实测被 SameSite 拦截）
-      browserUrl: this.service?.getLaunchUrl() ?? '',
-      onOpenBrowser: () => this.openDshInBrowser(),
-      onApply: async () => {
-        this.aedBootFixUsed = true
-        // 一次性修复：重建桥接补丁（自愈 dsh-fix 禁用块）+ 移除历史残留 bundle 禁用块，再重启并复验一次
-        try {
-          writeBridgeFiles(home, this.manifest.version, this.settings.profile, this.bridgeInstallMode())
-        } catch {
-          // 忽略：桥接写失败不阻断后续重启
-        }
-        try {
-          removeBundleDisableBlocks(home)
-        } catch {
-          // 忽略
-        }
-        new Notice(t('notice.restarting'), 6000)
+    if (processes.length === 0 && !online) {
+      new Notice(t('notice.noDshProcesses'), 6000)
+      return
+    }
+    new KillDshModal(this.app, {
+      port: this.settings.port,
+      online,
+      processes,
+      onKill: (scope) => void this.killDshProcessesAction(scope),
+    }).open()
+  }
+
+  /** 是否处于「用户已手动结束 DSH，保持停止」状态（面板渲染据此不自动拉起）。 */
+  isDshSuspended(): boolean {
+    return this.dshSuspended
+  }
+
+  /** 面板「唤醒干活」/用户显式恢复：清除保持停止标记并刷新面板（autoStart 开时即拉起）。 */
+  async resumeDshService(): Promise<void> {
+    this.dshSuspended = false
+    // 显式点「唤醒干活」：即使关闭了「离线时自动启动」，也启动这一次（避免按钮空转）。
+    if (!this.settings.autoStart && this.isDshInstalled()) {
+      try {
+        await this.service.ensureOnline(true)
+      } catch {
+        // 失败原因由随后的面板刷新（renderAsleep）展示
+      }
+    }
+    await this.refreshView()
+  }
+
+  /** 启动行为变更（v3.2.0）：只更新当前 ServiceManager 的内存选项，不 dispose/不杀正在运行的 DSH。 */
+  applyStartupBehaviorChange(): void {
+    this.service?.updateRuntimeOptions({
+      autoStart: this.settings.autoStart,
+      detached: this.settings.detached,
+      readyTimeoutMs: Math.max(60, this.settings.readyTimeoutSec) * 1000,
+    })
+  }
+
+  /**
+   * 结束 DSH 进程（用户确认后执行）：
+   * - `port`：仅结束当前端口的 DSH（精确端口 + DSH 身份校验）；端口未被 DSH 占用时不误杀；
+   * - `all`：复用升级前的全机杀逻辑（命令行白名单，绝不误杀无关 Node），会连带桌面版等外部实例。
+   * 成功后进入「保持停止」：不自动拉起；面板显示「已手动结束」，点唤醒/重启才恢复。
+   */
+  async killDshProcessesAction(scope: 'port' | 'all'): Promise<void> {
+    const progress = new TaskProgressModal(this.app, {
+      title: t('kill.progressTitle'),
+      description: t('kill.progressDesc'),
+      initialStatus: t('kill.progressStop'),
+    })
+    progress.open()
+    let killed = 0
+    let wasOnline = false
+    try {
+      wasOnline = await this.service.probe()
+    } catch {
+      wasOnline = false
+    }
+    try {
+      progress.update(t('kill.progressStop'), 40)
+      if (scope === 'all') {
+        const targets = await killDshProcesses()
+        killed = targets.length
+        // 兜底清理端口占用者（若包装层未被全机杀命中）
         this.killPortProcess()
-        this.service?.dispose()
-        this.buildService()
-        const state = await this.service.ensureOnline()
-        await this.refreshView()
-        if (state.kind !== 'online') {
-          new Notice(`${t('aed.fix.fail')} ${t('aed.otherHarness')}`, 12000)
+        const free = await this.service.waitPortFree(10000)
+        if (killed === 0 && !wasOnline) {
+          progress.close()
+          new Notice(t('kill.none'), 6000)
           return
         }
-        const again = await verifyDshBootAsync(this.endpoint(), await this.awaitLaunchToken())
-        new Notice(again.ok ? t('aed.fix.done') : `${t('aed.fix.fail')} ${t('aed.otherHarness')}`, again.ok ? 8000 : 12000)
-      },
-    }).open()
-    return result
-  }
-
-  /** 仅以安全模式启动（dsh-fix safe）；成功后重启 DSH 并校验启动健康。 */
-  async runAedSafe(
-    home: string,
-  ): Promise<{ ok: boolean; message: string }> {
-    this.aedBootFixUsed = false
-    const result = await runAedSafeTool(home)
-    if (result.ok) {
-      new Notice(t('notice.restarting'), 6000)
-      this.killPortProcess()
-      this.service?.dispose()
-      this.buildService()
-      const state = await this.service.ensureOnline()
-      await this.refreshView()
-      if (state.kind !== 'online') {
-        return { ok: false, message: result.message + ' ' + t('notice.restartFailed', { msg: state.message }) }
+        if (wasOnline && free === false) {
+          progress.fail()
+          progress.close()
+          new Notice(t('kill.portFail'), 12000)
+          return
+        }
+      } else {
+        const pids = portOwnerPids(this.settings.port)
+        if (pids.length === 0 && !wasOnline) {
+          progress.close()
+          new Notice(t('kill.none'), 6000)
+          return
+        }
+        this.killPortProcess()
+        const free = await this.service.waitPortFree(10000)
+        killed = pids.length
+        if (free === false) {
+          progress.fail()
+          progress.close()
+          new Notice(t('kill.portFail'), 12000)
+          return
+        }
       }
-      return this.aedFinishWithVerify(home, { ok: true, message: result.message + ' ' + t('notice.restarted') })
-    }
-    return result
-  }
-
-  /** 退出安全模式（dsh-fix clear 恢复用户插件），成功后重启 DSH 并校验启动健康。 */
-  async runExitSafeMode(
-    home: string,
-  ): Promise<{ ok: boolean; message: string }> {
-    this.aedBootFixUsed = false
-    const result = await exitSafeModeTool(home)
-    if (result.ok) {
-      new Notice(t('notice.restarting'), 6000)
-      this.killPortProcess()
+      this.dshSuspended = true
       this.service?.dispose()
+      this.resetAuthState()
       this.buildService()
-      const state = await this.service.ensureOnline()
+      this.clearActiveFileContext()
       await this.refreshView()
-      if (state.kind !== 'online') {
-        return { ok: false, message: result.message + ' ' + t('notice.restartFailed', { msg: state.message }) }
-      }
-      return this.aedFinishWithVerify(home, { ok: true, message: result.message + ' ' + t('notice.restarted') })
+      progress.done()
+      progress.close()
+      if (scope === 'all') new Notice(t('kill.doneAll', { n: String(killed) }), 10000)
+      else new Notice(t('kill.donePort'), 10000)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      progress.fail(msg)
+      progress.close()
+      new Notice(msg, 12000)
+    } finally {
+      refreshSettingTab(this.settingsTab)
     }
-    return result
-  }
-
-  /** 执行 AED 抢救流水线（dsh-fix 安全模式），成功后重启 DSH 并校验启动健康。 */
-  async runAedRecovery(
-    home: string,
-    onStep?: (step: string, percent?: number) => void,
-  ): Promise<{ ok: boolean; message: string }> {
-    this.aedBootFixUsed = false
-    const result = await aedRecovery(home, undefined, onStep)
-    if (result.ok) {
-      // 安全模式成功后重启 DSH 服务
-      new Notice(t('notice.restarting'), 6000)
-      this.killPortProcess()
-      this.service?.dispose()
-      this.buildService()
-      const state = await this.service.ensureOnline()
-      await this.refreshView()
-      if (state.kind !== 'online') {
-        return { ok: false, message: result.message + ' ' + t('notice.restartFailed', { msg: state.message }) }
-      }
-      return this.aedFinishWithVerify(home, { ok: true, message: result.message + ' ' + t('notice.restarted') })
-    }
-    return result
   }
 
   /**
@@ -1553,9 +2279,23 @@ export default class DshHarnessPlugin extends Plugin {
    * 由用户显式授权后才按旧语义清理该端口占用者（绝不静默杀）。
    */
   async restartDshService(): Promise<void> {
-    new Notice(t('notice.restarting'), 6000)
-    const outcome = await this.service.restartManaged()
+    const progress = new TaskProgressModal(this.app, {
+      title: t('restart.progressTitle'),
+      description: t('restart.progressDesc'),
+      initialStatus: t('restart.progressStopping'),
+    })
+    progress.open()
+    let outcome: 'ok' | 'external'
+    try {
+      progress.update(t('restart.progressStopping'), 15)
+      outcome = await this.service.restartManaged()
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      progress.fail(t('notice.restartFailed', { msg }))
+      return
+    }
     if (outcome === 'external') {
+      progress.close()
       new ConfirmModal(this.app, {
         title: t('restart.foreignTitle'),
         body: t('restart.foreignBody', { port: this.settings.port }),
@@ -1567,20 +2307,36 @@ export default class DshHarnessPlugin extends Plugin {
       }).open()
       return
     }
-    await this.doRestart()
+    try {
+      const state = await this.doRestart(progress)
+      if (state.kind === 'online') {
+        progress.done(t('restart.progressDone'))
+        progress.close()
+      } else {
+        // 失败时保留弹窗与原因；doRestart 已发失败 Notice
+        progress.fail(t('notice.restartFailed', { msg: state.message }))
+      }
+    } catch (err) {
+      progress.fail(err instanceof Error ? err.message : String(err))
+      return
+    }
   }
 
   /** 重启执行体（作用域杀之后）：重建 ServiceManager → 清认证缓存 → 拉起 → 刷新面板。 */
-  private async doRestart(): Promise<void> {
+  private async doRestart(progress?: TaskProgressModal): Promise<DshServiceState> {
+    this.dshSuspended = false
     this.service?.dispose()
     this.buildService()
     this.resetAuthState()
-    const state = await this.service.ensureOnline()
+    progress?.update(t('restart.progressStarting'), 60)
+    const state = await this.service.ensureOnline(true)
+    progress?.update(t('restart.progressStarting'), 95)
     await this.refreshView()
     new Notice(
       state.kind === 'online' ? t('notice.restarted') : t('notice.restartFailed', { msg: state.message }),
       state.kind === 'online' ? 6000 : 10000,
     )
+    return state
   }
 
   /**
@@ -1612,13 +2368,54 @@ export default class DshHarnessPlugin extends Plugin {
         new Notice(t('view.blocked.fallbackRunning', { v: target }), 12000)
         const r = await this.updateGlobalCli(target)
         if (r.ok) {
-          // updateGlobalCli 内部已刷新面板（refreshView），这里只补一条结论提示
+          // 回退成功后的收尾（2026-12-14）：`updateGlobalCli` 只负责装包、重启服务并刷新面板，
+          // 而桥接文件、认证缓存、以及「插件按哪个版本做适配」这几件事仍停在旧版本视角。这里按顺序补齐：
+          // ① 先按插件当前源码把桥接落到磁盘（内容哈希幂等；与更新流程同一顺序，避免服务先起、脚本还旧）；
+          // ② 清掉上一进程的 token 缓存；③ 再刷新一次面板（updateGlobalCli 已刷过，重复调用无副作用）；
+          // ④ 最后延时重载插件自身，让它按回退后的版本重新走一遍适配与桥接安装。
+          this.rewriteBridgeAfterUpdate()
+          this.resetAuthState()
+          await this.refreshView()
           new Notice(t('view.blocked.fallbackDone', { v: target }), 8000)
+          // **必须**经 setTimeout：disablePlugin 会卸载当前插件（含本回调所在的实例），同步调用会在
+          // 这条栈还没返回时就把自己拆掉，后续代码（Notice、刷新）全部丢失。延时 1200ms 让这一拍先走完。
+          window.setTimeout(() => { this.reloadSelf() }, 1200)
         } else {
           new Notice(t('view.blocked.fallbackFail', { err: r.message, v: target }), 15000)
         }
       },
     }).open()
+  }
+
+  /**
+   * 重载插件自身（2026-12-14）：`disablePlugin` 后再 `enablePlugin`，让插件按**回退后的** DSH 版本
+   * 重新走一遍适配判定与桥接安装（桥接文件里有按版本挑的注入路径，onload 才会重新落盘/自愈）。
+   *
+   * 静默契约：拿不到插件管理器（未来 API 变动）或卸载/重载抛错都**跳过**——回退本身已经完成、
+   * 面板也已刷新，这里失败不影响用户，不得弹错误框、也不得干扰已发出的 Notice。
+   */
+  private reloadSelf(): void {
+    // 2026-12-14：未开「离线自动启动」时不重载。插件卸载会经由 `ServiceManager.dispose()` 结束
+    // 本插件拉起的 DSH 进程树，而 autoStart=false 时 onload 不会把它拉回来——刚回退装好的服务
+    // 会停在离线态，比不重载更糟。此时回退结果已由 updateGlobalCli + refreshView 生效。
+    if (!this.settings.autoStart) return
+    try {
+      const manager = (this.app as unknown as {
+        plugins?: {
+          disablePlugin?: (id: string) => Promise<void> | void
+          enablePlugin?: (id: string) => Promise<void> | void
+        }
+      }).plugins
+      const disable = manager?.disablePlugin
+      const enable = manager?.enablePlugin
+      if (disable === undefined || enable === undefined) return
+      // disable 之后本插件实例已卸载：enable 由 Obsidian 侧接管新实例，这里只负责把两步排成序
+      void Promise.resolve(disable.call(manager, this.manifest.id))
+        .then(() => enable.call(manager, this.manifest.id))
+        .catch(() => undefined)
+    } catch {
+      // 静默跳过（见上方契约）
+    }
   }
 
   /** 结束监听 DSH 端口的进程（复用 service-manager 的安全实现：精确端口匹配 + DSH 身份校验，避免误杀无关进程）。 */
@@ -1633,6 +2430,8 @@ export default class DshHarnessPlugin extends Plugin {
    * v2.6.0：多 profile 共存提示——全机杀会连带停止 desktop 版等外部实例（升级前明示）。
    */
   private async killAllDshProcesses(): Promise<number> {
+    // 升级/重装/备份修复等内部流程结束后会重新拉起服务：清除「用户手动结束」的保持停止标记
+    this.dshSuspended = false
     new Notice(t('notice.killAllForUpgrade'), 10000)
     let killed: { pid: number }[] = []
     try {
@@ -1674,7 +2473,7 @@ export default class DshHarnessPlugin extends Plugin {
    * 2026-11-16 事故：只备份 sessions 导致「更新后插件全丢」无法回滚）。
    */
   private async backupBeforeUpgrade(): Promise<boolean> {
-    const home = this.aedHomeDir()
+    const home = this.dshHomeDir()
     try {
       const r = await backupBeforeUpgrade(home)
       if (r === null) {
@@ -1705,7 +2504,7 @@ export default class DshHarnessPlugin extends Plugin {
    */
   private async precheckSessionsAfterUpgrade(): Promise<void> {
     try {
-      const home = this.aedHomeDir()
+      const home = this.dshHomeDir()
       const onDisk = countSessionLogs(home)
       const listed = await listSessions(this.endpoint(), this.service?.getLaunchUrl() ?? '')
       if (!listed.ok) {
@@ -1714,9 +2513,8 @@ export default class DshHarnessPlugin extends Plugin {
       }
       const n = listed.value.items.length
       if (onDisk > 0 && n < onDisk) {
+        // 只提示、不自动改盘：修复由用户在设置页「备份与修复」中显式发起
         new Notice(t('notice.sessionPrecheckWarn', { listed: String(n), files: String(onDisk) }), 20000)
-        // 立即给出可行动作：打开修复弹窗（内部仍为只读预检 + 需显式点击才改写）
-        this.openSessionRepair()
       } else {
         new Notice(t('notice.sessionPrecheckOk', { n: String(n) }), 6000)
       }
@@ -1727,9 +2525,15 @@ export default class DshHarnessPlugin extends Plugin {
 
   /**
    * 一键安装 DSH 本体到指定目录并自动配置启动项；onStep 回调安装进度（step + 可选 percent）；返回是否成功。
-   * @param cliSpec 全局 CLI 的安装目标（v2.9.8）：重装流程传重装前的版本，避免把用户刚升上去的版本装回 latest
+   * @param cliSpec 显式钉住全局 CLI 安装目标（如回退/指定版本）；缺省按实测适配上界（`DSH_ADAPTED_MAX_TESTED`）安装
+   * @param opts.forceCli 重装时强制对齐目标版本（即使全局残留别的版本）
    */
-  async installAndConfigure(dir: string, onStep?: (step: string, percent?: number) => void, cliSpec?: string): Promise<boolean> {
+  async installAndConfigure(
+    dir: string,
+    onStep?: (step: string, percent?: number) => void,
+    cliSpec?: string,
+    opts?: { forceCli?: boolean },
+  ): Promise<boolean> {
     new Notice(t('notice.installing'))
     // 安装/升级前结束所有 DSH 进程（释放 koffi.node 等文件锁；全新安装时为空操作）
     await this.killAllDshProcesses()
@@ -1739,11 +2543,23 @@ export default class DshHarnessPlugin extends Plugin {
       cloneUrl: this.settings.installUrl || DEFAULT_DSH_REPO_URL,
       onStep,
       cliSpec,
+      forceCli: opts?.forceCli === true,
     })
+    // Node 在克隆/构建/CLI 之前就已准备好：即使后续步骤失败也落盘运行时，重试不再重复下载；
+    // 若成功，后续 buildService 会用这个已校验的 Node。
+    if (r.node !== undefined) {
+      this.nodeRuntime = r.node
+      this.settings.nodeRuntime = r.node
+      applyNodeRuntimeToProcess(r.node)
+      await this.saveSettings()
+    }
     if (r.ok && r.dir) {
       this.settings.installDir = r.dir
-      this.settings.startupCwd = r.dir
-      // 默认用全局 CLI 稳定版（@latest=rc.2，无 alpha 浏览器认证门）；CLI 安装失败才回退仓库形态
+      // v3.2.0：全局 CLI 形态优先把 Vault 根作为 DSH 工作区（原生 @ 文件引用与相对路径读写直接落在库内）；
+      // 仓库形态仍以仓库目录为工作目录（pnpm dsh 必须在仓库里解析）。
+      const vault = this.vaultRoot()
+      this.settings.startupCwd = r.cliOk === true && vault !== '' ? vault : r.dir
+      // 全局 CLI 可用则用全局形态；CLI 安装失败才回退仓库形态（启动命令由 startupCommandForInstall 决定）
       this.settings.startupCommand = startupCommandForInstall(r.cliOk === true, this.settings.profile)
       await this.saveSettings()
       this.reconfigureService()
@@ -1792,16 +2608,21 @@ export default class DshHarnessPlugin extends Plugin {
    * @param deleteRepo - 是否同时删除仓库源码目录（需重新克隆，较耗时）
    */
   async runCleanReinstall(backupDir: string, deleteRepo: boolean): Promise<{ ok: boolean; message: string }> {
-    const modal = new InstallProgressModal(this.app)
+    const modal = new InstallProgressModal(this.app, {
+      mode: 'reinstall',
+      steps: [
+        ['backup', t('cleanup.step.backup')],
+        ['wipe', t('cleanup.step.wipe')],
+        ['cli', t('cleanup.step.cli')],
+        ['install', t('cleanup.step.install')],
+        ['verify', t('cleanup.step.verify')],
+      ],
+    })
     modal.open()
-    const home = this.aedHomeDir()
+    const home = this.dshHomeDir()
     try {
-      // ⓪ 先记下当前 CLI 版本：重装时必须钉回同一版本，否则 `@latest` 会把用户刚升到的新版本降级
-      //    （2026-11-16 真机：更新到 0.2.2-rc.3 后执行重装，重装按 latest 装回 0.2.2-rc.1）
-      const before = await this.getDshVersionInfo()
-      const pinnedCli = before.verified && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/.test(before.version)
-        ? `@deepseek-ai/dsh@${before.version}`
-        : undefined
+      // ⓪ 目标版本：v3.2.0 起重装固定安装「实测适配上界」DSH（DSH_ADAPTED_MAX_TESTED），
+      //    不再按 `@latest` 或当前版本推断——避免把用户带到未适配的新版或旧版。
       // ① 停服（防文件锁；v2.4.0 起结束所有 DSH 进程，含其它实例，避免混合依赖树）
       new Notice(t('notice.restarting'), 6000)
       await this.killAllDshProcesses()
@@ -1814,7 +2635,7 @@ export default class DshHarnessPlugin extends Plugin {
       // ③ 卸载运行物与插件注册（白名单删除；数据已在 ② 全量备份，⑦ 装回）
       modal.update(30, t('cleanup.step.wipe'))
       await wipeDshRuntime(home)
-      // ④ 卸载全局 CLI（尽力而为；重装按 ⓪ 钉住的版本或适配兜底版安装，见 installer.ensureCli）
+      // ④ 卸载全局 CLI（尽力而为；重装强制对齐实测适配上界，见 installer.ensureCli）
       modal.update(40, t('cleanup.step.cli'))
       const cliNote = await uninstallGlobalCli()
       // ⑤ 可选：删除仓库源码目录（仅当确为 DSH 仓库，防误删）
@@ -1831,24 +2652,42 @@ export default class DshHarnessPlugin extends Plugin {
           }
         }
       }
-      // ⑥ 重新下载安装（复用一键配置；启动命令按 startupCommandForInstall 全局 CLI 优先）
+      // ⑥ 重新下载安装（复用一键配置；CLI 强制对齐实测适配上界，Node 自动准备，启动命令全局 CLI 优先）
       modal.update(50, t('cleanup.step.install'))
       const target = this.settings.installDir || locateDshRepoDir(defaultCandidates(this.settings.startupCwd, homedir())) || join(homedir(), 'deepseek-harness')
-      const installed = await this.installAndConfigure(target, (step, pct) => modal.update(50 + (pct ?? 0) * 0.4, step), pinnedCli)
+      const installed = await this.installAndConfigure(
+        target,
+        (step, pct) => modal.update(50 + (pct ?? 0) * 0.4, step),
+        undefined,
+        { forceCli: true },
+      )
       if (!installed) {
         modal.fail()
+        modal.close()
         return { ok: false, message: t('cleanup.fail', { err: t('err.failed'), dir: backupDir }) }
       }
       // ⑦ 先恢复全量数据（聊天记录/插件/注册技能/设置），再写桥接——顺序反了的话，
       // 恢复出来的 cordis.patch.yml 会把刚 upsert 的桥接条目覆盖掉（v2.9.8）
       modal.update(92, t('cleanup.step.verify'))
       const restored = await restoreDshData(backupDir, home)
-      writeBridgeFiles(undefined, this.manifest.version, this.settings.profile, this.bridgeInstallMode())
-      const state = await this.service.ensureOnline()
+      if (this.settings.bridgeEnabled) {
+        writeBridgeFiles(this.dshHomeDir(), this.manifest.version, this.settings.profile, this.bridgeInstallMode())
+      }
+      const state = await this.service.ensureOnline(true)
       await this.refreshView()
-      const boot = await verifyDshBootAsync(this.endpoint(), await this.awaitLaunchToken())
+      // 启动健康判据（v3.2.0）：服务在线；桥接开启时页面确实注入桥接脚本。
+      // 不再依赖 dsh-fix / AED 的启动校验链。
+      let bootOk = state.kind === 'online'
+      let bootDetail = ''
+      if (bootOk && this.settings.bridgeEnabled) {
+        const token = await this.awaitLaunchToken(6000)
+        const probe = await probeBridgeInjected(this.endpoint(), token)
+        bootOk = probe === 'injected'
+        if (!bootOk) bootDetail = probe
+      }
       modal.done()
-      window.setTimeout(() => modal.close(), 1500)
+      // 立即关进度弹窗，随后由调用方弹结果弹窗（避免两个 Modal 叠在一起）
+      modal.close()
       const parts = [
         t('cleanup.done', {
           files: String(backup.totalFiles),
@@ -1862,11 +2701,12 @@ export default class DshHarnessPlugin extends Plugin {
         repoDeleted,
         cliNote,
         state.kind !== 'online' ? t('notice.restartFailed', { msg: state.message }) : '',
-        boot.ok ? '' : t('cleanup.bootFail', { detail: boot.detail ?? '' }),
+        bootOk ? '' : t('cleanup.bootFail', { detail: bootDetail }),
       ]
-      return { ok: state.kind === 'online' && boot.ok, message: parts.filter(Boolean).join(' ') }
+      return { ok: state.kind === 'online' && bootOk, message: parts.filter(Boolean).join(' ') }
     } catch (err) {
       modal.fail()
+      modal.close()
       return { ok: false, message: t('cleanup.fail', { err: err instanceof Error ? err.message : String(err), dir: backupDir }) }
     }
   }
@@ -1874,10 +2714,13 @@ export default class DshHarnessPlugin extends Plugin {
   /** 弹出「卸载并重装 DSH」危险确认弹窗（红色按钮入口由设置页调用）。 */
   openCleanReinstallModal(): void {
     new CleanReinstallModal(this.app, {
-      defaultBackupDir: defaultCleanupBackupDir(this.aedHomeDir()),
+      defaultBackupDir: defaultCleanupBackupDir(this.dshHomeDir()),
       repoDir: this.settings.installDir || locateDshRepoDir(defaultCandidates(this.settings.startupCwd, homedir())) || '',
       onConfirm: (backupDir, deleteRepo) => {
-        void this.runCleanReinstall(backupDir, deleteRepo)
+        void this.runCleanReinstall(backupDir, deleteRepo).then((result) => {
+          new CleanupResultModal(this.app, result).open()
+          refreshSettingTab(this.settingsTab)
+        })
       },
     }).open()
   }
@@ -2031,6 +2874,25 @@ export default class DshHarnessPlugin extends Plugin {
       this.service?.dispose()
       this.buildService()
       this.resetAuthState()
+      // v3.2.0：目标 DSH 可能要求更高的 Node；更新前先把匹配运行时准备好，否则装完也起不来。
+      const node = await ensureNodeRuntime({
+        dshVersion: target !== undefined && target !== '' ? target : DSH_ADAPTED_MAX_TESTED,
+        installDir: this.settings.installDir || undefined,
+      })
+      if (!node.ok || node.runtime === undefined) {
+        modal.fail(node.message)
+        const restored = await this.service.ensureOnline()
+        if (restored.kind === 'online') await this.refreshView()
+        return {
+          ok: false,
+          message: restored.kind === 'online' ? `${node.message}（已恢复原服务）` : `${node.message} ${t('notice.restartFailed', { msg: restored.message })}`,
+        }
+      }
+      this.nodeRuntime = node.runtime
+      this.settings.nodeRuntime = node.runtime
+      applyNodeRuntimeToProcess(node.runtime)
+      await this.saveSettings()
+      this.buildService()
       const r = await pullCliUpdate(undefined, target)
       if (!r.ok) {
         modal.fail(r.message)
@@ -2209,9 +3071,27 @@ export default class DshHarnessPlugin extends Plugin {
   async loadSettings(): Promise<void> {
     const data = (await this.loadData()) as Partial<DshPluginSettings> | undefined
     this.settings = { ...DEFAULT_SETTINGS, ...data }
-    // v2.6.0：profile 归一（旧 data.json 无该键 → 默认 web；非法值退回 web）并同步给 AED 文件层
+    // v2.6.0：profile 归一（旧 data.json 无该键 → 默认 web；非法值退回 web）
     this.settings.profile = normalizeProfile(this.settings.profile)
-    setAedProfile(this.settings.profile)
+    // v3.2.0：DSH_HOME 与桥接总开关归一（旧 data.json 无键 → 默认 ~/.dsh / 开启）
+    this.settings.dshHome = String(this.settings.dshHome ?? '').trim()
+    this.settings.bridgeEnabled = this.settings.bridgeEnabled !== false
+    this.settings.activeFileContext = this.settings.activeFileContext !== false
+    this.settings.activeNoteAllowWrite = this.settings.activeNoteAllowWrite !== false
+    // v3.2.0：持久化的 Node 运行时结构校验（脏 data.json 不阻断；失败则由离线/在线解析重建）
+    const nr = this.settings.nodeRuntime as unknown
+    if (
+      nr === null ||
+      typeof nr !== 'object' ||
+      typeof (nr as { nodeExe?: unknown }).nodeExe !== 'string' ||
+      (nr as { nodeExe: string }).nodeExe === '' ||
+      typeof (nr as { binDir?: unknown }).binDir !== 'string' ||
+      (nr as { binDir: string }).binDir === '' ||
+      typeof (nr as { version?: unknown }).version !== 'string' ||
+      (nr as { version: string }).version === ''
+    ) {
+      delete this.settings.nodeRuntime
+    }
     // v2.6.0：更新通道与自动检查的归一（旧 data.json 无这些键 → 默认值；脏值也归默认）
     this.settings.updateChannel = normalizeUpdateChannel(this.settings.updateChannel)
     this.settings.autoCheckUpdates = this.settings.autoCheckUpdates !== false
@@ -2301,7 +3181,11 @@ export default class DshHarnessPlugin extends Plugin {
         profile: this.settings.profile,
         port: String(this.settings.port),
       }),
-      actions: [{ label: t('settings.compat.recheck'), cta: true, onClick: () => this.recheckCompat() }],
+      actions: [{ label: t('settings.compat.recheck'), cta: true, onClick: () => {
+        this.recheckCompat()
+        // 原地重开一次，让用户看到重新检查后的结论（而不是弹窗内容不变、只刷新背后设置页）
+        void this.showCompatExplanation()
+      } }],
       closeLabel: t('compat.explain.close'),
     }).open()
   }

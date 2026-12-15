@@ -5,13 +5,18 @@ import { join } from 'node:path'
 import {
   backupBeforeUpgrade,
   backupDshData,
+  backupManualDshData,
   backupTimestamp,
   CLEANUP_KEEP_ITEMS,
   CLEANUP_MANIFEST,
   CLEANUP_WIPE_DIRS,
   countSessionLogs,
   defaultCleanupBackupDir,
+  defaultManualBackupDir,
+  findLatestBackup,
   formatBytes,
+  isProtectedBackup,
+  listDshBackups,
   pruneOldBackups,
   readCleanupManifest,
   restoreDshData,
@@ -282,5 +287,233 @@ describe('升级前全量备份与计数（v2.9.8）', () => {
   })
   it('backupTimestamp：yyyyMMdd-HHmmss', () => {
     expect(backupTimestamp(new Date(2026, 8, 10, 9, 8, 7))).toBe('20260910-090807')
+  })
+})
+
+/** 手动持久备份夹具：覆盖全部保留条目（含桥接包、junction、.anonymous-user-id）。 */
+function makeFullDshHome(prefix: string): { root: string; home: string; devSource: string } {
+  const root = tempDir(prefix)
+  const home = join(root, '.dsh')
+  const devSource = join(root, 'dsh-word-revision')
+  mkdirSync(join(home, 'sessions', '--proj--', 'session-a'), { recursive: true })
+  mkdirSync(join(home, 'attachments'), { recursive: true })
+  mkdirSync(join(home, 'skills', 'web-search'), { recursive: true })
+  mkdirSync(join(home, 'profiles', 'web', 'dsh-obsidian-bridge'), { recursive: true })
+  mkdirSync(join(home, 'storages'), { recursive: true })
+  mkdirSync(devSource, { recursive: true })
+  writeFileSync(join(home, 'sessions', '--proj--', 'session-a', 'session.v4.jsonl.zstd'), 'session-bytes')
+  writeFileSync(join(home, 'attachments', 'img.png'), 'png')
+  writeFileSync(join(home, 'skills', 'web-search', 'SKILL.md'), '# skill')
+  writeFileSync(join(home, 'profiles', 'web', 'cordis.patch.yml'), '- id: demo\n  config: {}\n')
+  writeFileSync(join(home, 'profiles', 'web', 'package.json'), '{"name":"dsh-profile-web"}\n')
+  writeFileSync(join(home, 'profiles', 'web', 'dsh-obsidian-bridge', 'index.mjs'), 'export const name = "bridge"\n')
+  writeFileSync(join(home, 'storages', 'workspace.json'), '{"tables":{"workspaces":{}}}\n')
+  writeFileSync(join(home, '.credentials.yaml'), 'version: 1\n')
+  writeFileSync(join(home, 'settings.yaml'), 'locale: zh\n')
+  writeFileSync(join(home, '.env'), 'HTTP_PROXY=http://127.0.0.1:7890\n')
+  writeFileSync(join(home, '.anonymous-user-id'), 'anon-id\n')
+  writeFileSync(join(devSource, 'main.js'), 'x')
+  makeDirLink(devSource, join(home, 'profiles', 'web', 'linked-plugin'))
+  return { root, home, devSource }
+}
+
+describe('手动持久备份（v3.2.0：不被自动轮换/覆盖）', () => {
+  it('defaultManualBackupDir / defaultCleanupBackupDir 命名分离（manual 不含自动轮换后缀形态）', () => {
+    const root = tempDir('dsh-manual-dir-')
+    const home = join(root, '.dsh')
+    const now = new Date(2026, 11, 15, 11, 22, 33)
+    expect(defaultManualBackupDir(home, now)).toBe(join(root, '.dsh-backup-manual-20261215-112233'))
+    expect(defaultManualBackupDir(home, now)).not.toBe(defaultCleanupBackupDir(home))
+  })
+
+  it('全量复制保留条目（sessions/attachments/skills/profiles/storages/凭据/设置/.env/.anonymous-user-id + junction）并写受保护 manifest', async () => {
+    const { root, home } = makeFullDshHome('dsh-manual-full-')
+    const now = new Date(2026, 11, 15, 11, 22, 33)
+    const r = await backupManualDshData(home, { now })
+    expect(r.kind).toBe('manual')
+    expect(r.protected).toBe(true)
+    expect(r.pruned).toEqual([])
+    expect(r.backupDir).toBe(join(root, '.dsh-backup-manual-20261215-112233'))
+    expect(r.createdAt).toBe(now.toISOString())
+    expect(existsSync(join(r.backupDir, 'sessions', '--proj--', 'session-a', 'session.v4.jsonl.zstd'))).toBe(true)
+    expect(readFileSync(join(r.backupDir, 'profiles', 'web', 'cordis.patch.yml'), 'utf8')).toBe('- id: demo\n  config: {}\n')
+    expect(existsSync(join(r.backupDir, 'profiles', 'web', 'dsh-obsidian-bridge', 'index.mjs'))).toBe(true)
+    expect(readFileSync(join(r.backupDir, '.anonymous-user-id'), 'utf8')).toBe('anon-id\n')
+    expect(readFileSync(join(r.backupDir, '.env'), 'utf8')).toContain('HTTP_PROXY')
+    // 链接记入 manifest.links（不把 junction 目标内容复制进来）
+    const manifest = readCleanupManifest(r.backupDir)
+    expect(manifest?.tool).toBe('dsh-harness')
+    expect(manifest?.kind).toBe('manual')
+    expect(manifest?.protected).toBe(true)
+    expect(manifest?.createdAt).toBe(now.toISOString())
+    expect(manifest?.links?.map((l) => l.rel)).toEqual(['profiles/web/linked-plugin'])
+    expect(manifest?.items.map((i) => i.name).sort()).toEqual(
+      ['sessions', 'attachments', 'skills', 'profiles', 'storages', '.credentials.yaml', 'settings.yaml', '.env', '.anonymous-user-id'].sort(),
+    )
+    expect(r.links).toBe(1)
+    expect(isProtectedBackup(r.backupDir)).toBe(true)
+    // 恢复：手动备份同样可走 restoreDshData（sessions 合并、profiles 覆盖、链接重建）
+    const target = join(root, '.dsh-restored')
+    const restored = await restoreDshData(r.backupDir, target)
+    expect(restored.linksRestored).toBe(1)
+    expect(lstatSync(join(target, 'profiles', 'web', 'linked-plugin')).isSymbolicLink()).toBe(true)
+    expect(existsSync(join(target, 'sessions', '--proj--', 'session-a', 'session.v4.jsonl.zstd'))).toBe(true)
+  })
+
+  it('同一秒重复点击生成唯一目录、绝不覆盖旧手动备份', async () => {
+    const { root, home } = makeFullDshHome('dsh-manual-dup-')
+    const now = new Date(2026, 11, 15, 11, 22, 33)
+    const first = await backupManualDshData(home, { now })
+    writeFileSync(join(home, 'sessions', '--proj--', 'session-a', 'session.v4.jsonl.zstd'), 'session-bytes-v2')
+    const second = await backupManualDshData(home, { now })
+    expect(first.backupDir).toBe(join(root, '.dsh-backup-manual-20261215-112233'))
+    expect(second.backupDir).toBe(join(root, '.dsh-backup-manual-20261215-112233-2'))
+    expect(readCleanupManifest(first.backupDir)?.createdAt).toBe(now.toISOString())
+    const firstCopy = readFileSync(join(first.backupDir, 'sessions', '--proj--', 'session-a', 'session.v4.jsonl.zstd'), 'utf8')
+    const secondCopy = readFileSync(join(second.backupDir, 'sessions', '--proj--', 'session-a', 'session.v4.jsonl.zstd'), 'utf8')
+    expect(firstCopy).toBe('session-bytes')
+    expect(secondCopy).toBe('session-bytes-v2')
+  })
+
+  it('显式 backupDir 已存在时也自动让位（不覆盖已有手动备份）', async () => {
+    const { root, home } = makeFullDshHome('dsh-manual-explicit-')
+    const explicit = join(root, '.dsh-backup-manual-custom')
+    const first = await backupManualDshData(home, { backupDir: explicit })
+    const second = await backupManualDshData(home, { backupDir: explicit })
+    expect(first.backupDir).toBe(explicit)
+    expect(second.backupDir).toBe(`${explicit}-2`)
+    expect(existsSync(explicit)).toBe(true)
+    expect(existsSync(`${explicit}-2`)).toBe(true)
+  })
+
+  it('beforeBackup 回调在复制前执行（供调用方停服拿一致快照）', async () => {
+    const { home } = makeFullDshHome('dsh-manual-quiesce-')
+    const order: string[] = []
+    await backupManualDshData(home, {
+      now: new Date(2026, 11, 15, 11, 22, 33),
+      beforeBackup: () => {
+        order.push('beforeBackup')
+      },
+    })
+    order.push('after')
+    expect(order).toEqual(['beforeBackup', 'after'])
+  })
+
+  it('home 不存在 → 抛错（不产生空备份目录）', async () => {
+    const root = tempDir('dsh-manual-missing-')
+    await expect(backupManualDshData(join(root, 'no-such-home'))).rejects.toThrow(/不存在/)
+    expect(existsSync(join(root, 'no-such-home-backup-manual'))).toBe(false)
+  })
+
+  it('手动备份不触发轮换：已有自动备份与旧手动备份全部保留', async () => {
+    const { root, home } = makeFullDshHome('dsh-manual-noprune-')
+    const oldAuto = join(root, '.dsh-backup-20260101-010101')
+    mkdirSync(oldAuto, { recursive: true })
+    writeFileSync(
+      join(oldAuto, CLEANUP_MANIFEST),
+      JSON.stringify({ tool: 'dsh-harness', kind: 'pre-upgrade', protected: false, timestamp: '2026-01-01T01:01:01.000Z', dshHome: home, items: [], totalFiles: 0, totalBytes: 0 }),
+    )
+    const manual = await backupManualDshData(home, { now: new Date(2026, 11, 15, 11, 22, 33) })
+    expect(manual.pruned).toEqual([])
+    expect(existsSync(oldAuto)).toBe(true)
+    expect(existsSync(manual.backupDir)).toBe(true)
+  })
+})
+
+describe('轮换保护：自动备份照旧轮换，但绝不删手动/受保护备份（v3.2.0）', () => {
+  it('旧自动备份被轮换；手动备份、受保护但改名成自动形态的备份、无关目录均保留', async () => {
+    const root = tempDir('dsh-manual-rotate-')
+    const home = join(root, '.dsh')
+    mkdirSync(join(home, 'sessions'), { recursive: true })
+    writeFileSync(join(home, 'sessions', 's.jsonl.zstd'), 'x')
+    const manifest = (kind: string, protectedFlag: boolean, dshHome: string): string =>
+      JSON.stringify({ tool: 'dsh-harness', kind, protected: protectedFlag, timestamp: '2026-01-01T00:00:00.000Z', dshHome, items: [], totalFiles: 0, totalBytes: 0 })
+    // ① 旧的自动备份 → 应被轮换
+    const autoOld = join(root, '.dsh-backup-20260101-010101')
+    mkdirSync(autoOld, { recursive: true })
+    writeFileSync(join(autoOld, CLEANUP_MANIFEST), manifest('pre-upgrade', false, home))
+    // ② 手动备份（manual 命名）→ 不得删
+    const manualOld = join(root, '.dsh-backup-manual-20260102-020202')
+    mkdirSync(manualOld, { recursive: true })
+    writeFileSync(join(manualOld, CLEANUP_MANIFEST), manifest('manual', true, home))
+    // ③ 被改名成自动形态的受保护备份 → 靠 manifest.protected 兜底，不得删
+    const protectedAutoName = join(root, '.dsh-backup-20260103-030303')
+    mkdirSync(protectedAutoName, { recursive: true })
+    writeFileSync(join(protectedAutoName, CLEANUP_MANIFEST), manifest('manual', true, home))
+    // ④ 形似但不是备份的目录 → 不得删
+    const foreign = join(root, '.dsh-backup-20260104-040404')
+    mkdirSync(join(foreign, 'someone-elses-data'), { recursive: true })
+    // ⑤ 新自动备份（本次）
+    const newest = join(root, '.dsh-backup-20260105-050505')
+    const r = await backupDshData(home, newest, { kind: 'pre-upgrade' })
+    expect(r.pruned.map((p) => p.split(/[\\/]/).pop())).toEqual(['.dsh-backup-20260101-010101'])
+    expect(existsSync(autoOld)).toBe(false)
+    expect(existsSync(manualOld)).toBe(true)
+    expect(existsSync(protectedAutoName)).toBe(true)
+    expect(existsSync(foreign)).toBe(true)
+    expect(existsSync(newest)).toBe(true)
+    expect(r.protected).toBe(false)
+    expect(r.kind).toBe('pre-upgrade')
+  })
+
+  it('手动备份的 manifest 形态（即使改名成自动备份命名）也受 isProtectedBackup 保护', () => {
+    const root = tempDir('dsh-manual-protect-flag-')
+    const home = join(root, '.dsh')
+    const autoName = join(root, '.dsh-backup-20260101-010101')
+    mkdirSync(autoName, { recursive: true })
+    writeFileSync(
+      join(autoName, CLEANUP_MANIFEST),
+      JSON.stringify({ tool: 'dsh-harness', kind: 'manual', protected: true, timestamp: '2026-01-01T00:00:00.000Z', dshHome: home, items: [], totalFiles: 0, totalBytes: 0 }),
+    )
+    const autoNameUnprotected = join(root, '.dsh-backup-20260102-020202')
+    mkdirSync(autoNameUnprotected, { recursive: true })
+    writeFileSync(
+      join(autoNameUnprotected, CLEANUP_MANIFEST),
+      JSON.stringify({ tool: 'dsh-harness', kind: 'pre-upgrade', protected: false, timestamp: '2026-01-02T00:00:00.000Z', dshHome: home, items: [], totalFiles: 0, totalBytes: 0 }),
+    )
+    expect(isProtectedBackup(autoName)).toBe(true)
+    expect(isProtectedBackup(autoNameUnprotected)).toBe(false)
+  })
+})
+
+describe('listDshBackups / findLatestBackup（按时间倒序，识别手动/自动/旧版）', () => {
+  it('列出手动与自动备份并标记受保护；旧版 sessions-only 目录标记 legacy/valid=false；非自家目录忽略', async () => {
+    const { root, home } = makeFullDshHome('dsh-manual-list-')
+    // 目录名时间戳用本地时间（backupTimestamp），所以用本地时间构造 now，避免时区偏移造成期望不一致
+    const auto = await backupDshData(home, join(root, '.dsh-backup-20261214-100000'), { kind: 'pre-upgrade', now: new Date(2026, 11, 14, 10, 0, 0) })
+    const manual = await backupManualDshData(home, { now: new Date(2026, 11, 15, 10, 0, 0) })
+    const legacy = join(root, '.dsh-backup-20261213-100000')
+    mkdirSync(join(legacy, 'sessions-20261213-100000'), { recursive: true })
+    const foreign = join(root, '.dsh-backup-20261212-100000')
+    mkdirSync(join(foreign, 'not-ours'), { recursive: true })
+    const list = await listDshBackups(home)
+    expect(list.map((b) => b.name)).toEqual([
+      '.dsh-backup-manual-20261215-100000',
+      '.dsh-backup-20261214-100000',
+      '.dsh-backup-20261213-100000',
+    ])
+    expect(list[0]?.kind).toBe('manual')
+    expect(list[0]?.protected).toBe(true)
+    expect(list[0]?.valid).toBe(true)
+    expect(list[0]?.dir).toBe(manual.backupDir)
+    expect(list[1]?.kind).toBe('pre-upgrade')
+    expect(list[1]?.protected).toBe(false)
+    expect(list[1]?.dir).toBe(auto.backupDir)
+    expect(list[2]?.kind).toBe('legacy')
+    expect(list[2]?.valid).toBe(false)
+    expect(list.some((b) => b.name === '.dsh-backup-20261212-100000')).toBe(false)
+    expect((await findLatestBackup(home))?.dir).toBe(manual.backupDir)
+    expect((await findLatestBackup(home, { accept: (b) => !b.protected }))?.dir).toBe(auto.backupDir)
+  })
+
+  it('extraDirs：用户放在自定义位置的备份也能纳入列表/恢复候选', async () => {
+    const { root, home } = makeFullDshHome('dsh-manual-extra-')
+    const customParent = tempDir('dsh-manual-custom-parent-')
+    const custom = join(customParent, 'my-backup')
+    const r = await backupDshData(home, custom, { kind: 'pre-upgrade', now: new Date('2026-12-14T10:00:00.000Z') })
+    const list = await listDshBackups(home, { extraDirs: [r.backupDir] })
+    expect(list.map((b) => b.dir)).toContain(r.backupDir)
+    expect((await findLatestBackup(home, { extraDirs: [custom] }))?.dir).toBe(r.backupDir)
+    expect(root).toBeTruthy()
   })
 })

@@ -39,23 +39,23 @@ describe('seamScanApplicable（只在"高于上界 + 已核验全局官方安装
 })
 
 describe('classifySeams（纯分类器，表驱动）', () => {
-  it('计数与基线逐项一致 → 零 gone / 零 moved，expected=26 present=26', () => {
+  it('计数与基线逐项一致 → 零 gone / 零 moved，expected=32 present=32', () => {
     const v = classifySeams(baselineCounts())
     expect(v.gone).toEqual([])
     expect(v.moved).toEqual([])
     expect(v.extra).toEqual([])
-    expect(v.expected).toBe(26)
-    expect(v.present).toBe(26)
+    expect(v.expected).toBe(32)
+    expect(v.present).toBe(32)
   })
   it('基线有而现在为 0 → gone（破坏信号）；计数变了 → moved（需人工看 diff）', () => {
     const m = baselineCounts()
-    m.delete('connection.requestRejection')
+    m.delete('connection.admit')
     m.set('webServer.tapIndex', { hits: 6, files: 3 })
     const v = classifySeams(m)
-    expect(v.gone).toEqual(['connection.requestRejection'])
+    expect(v.gone).toEqual(['connection.admit'])
     expect(v.moved).toEqual(['webServer.tapIndex'])
-    expect(v.expected).toBe(26)
-    expect(v.present).toBe(25)
+    expect(v.expected).toBe(32)
+    expect(v.present).toBe(31)
   })
   it('基线零的触点（注入类符号）出现 → 只算 extra 观察，永不算 gone', () => {
     const m = baselineCounts()
@@ -63,11 +63,11 @@ describe('classifySeams（纯分类器，表驱动）', () => {
     const v = classifySeams(m)
     expect(v.gone).toEqual([])
     expect(v.extra).toEqual(['embed token 变量 __DSH_EMBED_TOKEN__'])
-    expect(v.expected).toBe(26) // 基线零不进 expected
+    expect(v.expected).toBe(32) // 基线零不进 expected
   })
   it('空树 → expected 全部判 gone（护栏逻辑在 runSeamScan，不在分类器）', () => {
     const v = classifySeams(new Map())
-    expect(v.gone.length).toBe(26)
+    expect(v.gone.length).toBe(32)
     expect(v.present).toBe(0)
   })
 })
@@ -102,14 +102,17 @@ describe('scanSeamTree + runSeamScan（假安装树，端到端）', () => {
   it('runSeamScan 对残缺树判 gone 并列出消失触点', async () => {
     const r = await runSeamScan('0.9.9', { root, minFiles: 1 })
     expect(r.state).toBe('gone')
-    expect(r.gone).toContain('connection.requestRejection')
+    expect(r.gone).toContain('connection.admit')
+    expect(r.gone).toContain('webServer.authorize 事件（0.3.0 准入）')
+    // 0.3.0 起 requestRejection 已是基线零（旧 0.2.x 包裹点被上游移除）：不属 expected，也不判 gone
+    expect(r.gone).not.toContain('connection.requestRejection')
     expect(r.present).toBe(2)
-    expect(r.expected).toBe(26)
+    expect(r.expected).toBe(32)
     expect(r.baselineVersion).toBe(COMPAT_BASELINE_VERSION)
   })
 
   it('文件数低于护栏 → skipped(tree-shape)，宁可不判也不误报', async () => {
-    const r = await runSeamScan('0.9.9', { root }) // 默认护栏 floor(1126*0.4)=450 > 2 个文件
+    const r = await runSeamScan('0.9.9', { root }) // 默认护栏 floor(1482*0.4)=592 > 2 个文件
     expect(r.state).toBe('skipped')
     expect(r.reason).toBe('tree-shape')
     expect(r.scannedFiles).toBe(2)
@@ -128,7 +131,7 @@ describe('基线自证（与登记事实同步，漏改直接红）', () => {
   })
   it('基线文件数与触点表为正数常量（重抓时人工核对值本身）', () => {
     expect(COMPAT_BASELINE_FILES).toBeGreaterThan(0)
-    expect(SEAM_BASELINE.length).toBe(28)
+    expect(SEAM_BASELINE.length).toBe(35)
   })
   it('触点 id 唯一', () => {
     const ids = new Set(SEAM_BASELINE.map((r) => r.id))
@@ -157,8 +160,8 @@ describe('seamLineFor（一行结论：只呈现、null 空串、id 截断）', 
     version: '0.9.9',
     baselineVersion: COMPAT_BASELINE_VERSION,
     scannedFiles: 990,
-    expected: 25,
-    present: 25,
+    expected: 32,
+    present: 32,
     gone: [],
     moved: [],
     extra: [],
@@ -169,7 +172,7 @@ describe('seamLineFor（一行结论：只呈现、null 空串、id 截断）', 
     expect(seamLineFor(undefined)).toBe('')
   })
   it('intact 带计数与基线版；有 extra 时追加"另有"括注', () => {
-    expect(seamLineFor(mk({}))).toContain('25/25')
+    expect(seamLineFor(mk({}))).toContain('32/32')
     expect(seamLineFor(mk({ extra: ['dsh-fix'] }))).toContain(t('compat.seams.extra', { k: '1' }))
   })
   it('gone/moved 列 id 至多 3 个，超出以…收尾', () => {

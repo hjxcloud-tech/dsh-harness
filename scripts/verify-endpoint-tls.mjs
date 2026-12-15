@@ -72,7 +72,6 @@ async function bundle(entry, outName) {
 }
 const se = await bundle('src/service-endpoint.ts', 'service-endpoint.cjs')
 const sm = await bundle('src/service-manager.ts', 'service-manager.cjs')
-const aed = await bundle('src/aed.ts', 'aed.cjs')
 const bridge = await bundle('src/bridge.ts', 'bridge.cjs')
 
 // ---- 证书（自签，SAN 覆盖 127.0.0.1 / ::1 / localhost）----
@@ -273,12 +272,6 @@ try {
     assert(res.text.includes('__DSH_BOOT__'), '缺 __DSH_BOOT__')
     assert(res.text.includes('__DSH_OBSIDIAN_BRIDGE__'), '缺桥接标记')
     return `${String(res.status)} / ${String(res.text.length)}B`
-  })
-
-  await check('A6 AED 启动校验 verifyDshBootAsync（curl --cacert）通过', async () => {
-    const r = await aed.verifyDshBootAsync(epA, tokenA, undefined, 12000)
-    assert(r.ok === true, JSON.stringify(r).slice(0, 400))
-    return 'ok'
   })
 
   await check('A7 不填证书 PEM 时严格拒绝，错误可分类为 untrusted/tls', async () => {

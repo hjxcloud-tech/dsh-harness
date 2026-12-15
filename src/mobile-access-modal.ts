@@ -3,6 +3,7 @@ import { t } from './i18n'
 import { trustHintKey } from './cert-gen'
 import type { GeneratedCerts, TrustInstallResult } from './cert-gen'
 import type DshHarnessPlugin from './main'
+import { markDestructive } from './ui-compat'
 
 /**
  * v2.9.1「远程访问配置」三个弹窗 + 恢复默认确认弹窗（设置页快捷功能组 AED 之后一行）。
@@ -110,6 +111,8 @@ export class MobileAccessIntroModal extends Modal {
     }
     addList(contentEl, 'mobile.intro.stepsTitle', 'mobile.intro.steps', { ordered: true })
     contentEl.createEl('p', { text: t('mobile.intro.note'), cls: 'dsh-modal-detail' })
+    const errEl = contentEl.createEl('p', { cls: 'dsh-modal-fail', text: '' })
+    errEl.hide()
     new Setting(contentEl)
       .addButton((b) => b.setButtonText(t('modal.cancel')).onClick(() => this.close()))
       .addButton((b) =>
@@ -119,11 +122,13 @@ export class MobileAccessIntroModal extends Modal {
           .onClick(async () => {
             b.setDisabled(true)
             b.setButtonText(t('settings.mobile.btnBusy'))
+            errEl.hide()
             const res = await this.plugin.generateMobileAccessConfig()
             if (!res.ok) {
               b.setDisabled(false)
-              b.setButtonText(t('mobile.intro.confirm'))
-              new Notice(mobileErrorText(res.error), 12000)
+              b.setButtonText(t('mobile.intro.retry'))
+              errEl.setText(mobileErrorText(res.error))
+              errEl.show()
               return
             }
             this.close()
@@ -230,9 +235,8 @@ export class MobileAccessResetModal extends Modal {
     new Setting(contentEl)
       .addButton((b) => b.setButtonText(t('modal.cancel')).onClick(() => this.close()))
       .addButton((b) =>
-        b
+        markDestructive(b)
           .setButtonText(t('reset.confirm'))
-          .setCta()
           .onClick(async () => {
             b.setDisabled(true)
             this.close()

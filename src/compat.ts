@@ -8,7 +8,12 @@
  * 事实来源（逐条核实，勿凭印象改动）：
  * - **下界 `0.1.5-rc.1`**：0.1.5 系已实测适配（隔离认证矩阵 11/11 + 沙盒 UI 6/6 + 真机），
  *   且 0.1.5 起输入框换成 Lexical 受控编辑器、桥接的写入与注入策略都是按它校准的；
- * - **上界 `0.2.2-rc.5`**：0.2.x 各版均按「触点指纹同批重抓 + 沙盒套件实跑」登记（逐版证据见下方「登记依据」）；0.2.2 把 index
+ * - **上界 `0.3.0-rc.2`**：0.3.0 把浏览器准入从 connection 实例搬到 webserver 事件（`webserver/authorize` /
+ *   `webserver/request`），删除了 `authenticatedUrl` / `requestRejection` / `authorizeIndex`；桥接新增事件级
+ *   V3 适配器（entry-url 取 token、两条 prepend 监听器、Host 闸 + `readResource` index 直发），
+ *   `connection.requestRejection` 触点由 7/5 降为 0/0，并新增 7 个 0.3.0 接缝（expected 26→32）。
+ *   逐版证据见下方「登记依据」；0.2.x 各版仍按「触点指纹同批重抓 + 沙盒套件实跑」登记：
+ *   0.2.2 把 index
  *   静态兜底改成 Fetch API 资源后，`authorizeIndex` 收到的 `req.url` 由相对变绝对，桥接路径判定曾因此失效（v2.9.5 修复）；
  *   0.1.6-alpha.1 当时「全部插件触点逐项比对一致、沙盒 10/11（唯一失败项是沙盒会话标题期望值，与插件无关）」
  *   的结论仍成立，只是上界已随实测逐版上推；0.2.1 起 `/api` 与 WS 升级直调 `connection.admit()`，
@@ -29,7 +34,7 @@ import type { SeamScanResult } from './compat-diff'
 /** 已实测适配的 DSH 版本下界（含）。 */
 export const DSH_ADAPTED_MIN = '0.1.5-rc.1'
 /** 已实测适配的 DSH 版本上界（含）——高于它属「插件还没跟上」。 */
-export const DSH_ADAPTED_MAX_TESTED = '0.2.2-rc.5'
+export const DSH_ADAPTED_MAX_TESTED = '0.3.0-rc.2'
 
 /**
  * 已实测的具体版本（信息栏文案与判定共用；新增实测版本时在此登记）。
@@ -152,6 +157,38 @@ export const DSH_ADAPTED_MAX_TESTED = '0.2.2-rc.5'
  *    packages added/removed 均空），全局树 **1306 文件 / 338 包**——与 rc.3 基线逐项同值，故
  *    `SEAM_BASELINE` 九行计数无需改动，仅 `COMPAT_BASELINE_VERSION` 同批更新。
  *    风险备注：rc.4/rc.5 未经沙盒套件验证；若这两版出现认证/桥接/会话类异常，先补跑六套件再改判定。
+ *  · `0.3.0-rc.2`：2026-12-15 **隔离 home 实跑 + 全局安装树实抓**（全局 CLI 0.3.0-rc.2；隔离 home 均为临时
+ *    `DSH_HOME`，测试端口 3199/3401/3402/3260 等高位端口，未重启也未触碰运行中的 web@3080）。
+ *    **桥接 V3 审查与修复（rc.2 源码核对 + 实跑）**：
+ *    ① `webserver/authorize`（bail）prepend 保留：凭据全等 + Host 闸通过返回 `{kind:'allow',peer:conn.browserPeer}`；
+ *    ② 真实缺陷修复：浏览器 WebSocket 不能带 Authorization，注入脚本给 ws URL 追 `?token=`（无 ob），
+ *       原 V3 只认 `ob=1`+query → `/api/remote.mux?token=…` 实测 **401**（聊天主通道会断）；现仅
+ *       `transport==='upgrade'` 接受裸 query token，HTTP API 裸 query 仍 401（需 Bearer 或 ob=1+query）；
+ *    ③ 真实缺陷修复：WIP 的 prepend allow 绕过整个浏览器信任栅栏，实测伪造 Host + 合法 Bearer 的 HTTP/WS
+ *       请求会被放行；现用上游 `conn.admit()`（拿掉 Origin/Sec-Fetch-Site/cookie/authorization）做 Host 闸，
+ *       伪造 Host + 任意凭据仍 403，匿名路由不插队，跨站头 + 有效 Bearer 仍 200（A4）；调用 `conn.admit()`
+ *       必须把 V3 的 conn 取自 `ctx.inject(['connection','connection.authentication'], …)` 作用域，否则 Cordis
+ *       报 `cannot get property "connection.authentication" without inject`；旧 0.2.x 分支一行未改；
+ *    ④ 网络时序核对：rc.2 的 `dsh-web-app` 仍在 loader settle + audit 后 emit 一次 `webserver/entry-url` 并打印
+ *       认证 URL；桥接沿用「收到广播 → 微任务二次收集」时序，实测 `v3 adapter active (token len 43)`；
+ *    ⑤ 未认证 `GET /` 的 401 改由 `dsh-client-remote-connection` 的 Remote 登录页接管（401 HTML，含
+ *       `id="auth-card"`/`id="token-form"`，无 boot/桥接数据）；token 交换（无 ob → 303+Strict cookie）与
+ *       「跨站无凭据 → 403」「伪造 Host → 403」均原样。
+ *    套件（隔离 home / 真 Chrome 实跑）：
+ *    `verify-embed`（按 0.3.0 口径校正后）**11/11、failures=0**（含 WS `/api/remote.mux?token` → 101、
+ *    跨站无凭据 403、伪造 Host + Bearer/ob=1+query/WS token 均 403）；`verify-profile` **34/34**（S3.8 已同步
+ *    expected=32 与新基线）；`verify-source-kind-admission --root <全局根>` **5/5**；`verify-package-mode` **10/10**；
+ *    `verify-setdraft-e2e --bin <全局 bin>` **17/17**（package 模式的客户端半在 0.3.0-rc.2 上确实激活，
+ *    `__DSH_BOOT__.entries` 含裸包名条目、`window.__DSH_BRIDGE_SET_DRAFT__` 为函数、回执 note=setdraft）；
+ *    `verify-session-repair` 结果见验证存档（不阻塞本次登记）。
+ *    触点：`dsh-compat-diff <全局根> <同一根> --json` 自比 → 35 项中 **32 项 same、3 项 absent-both**
+ *    （requestRejection / __DSH_EMBED_TOKEN__ / dsh-fix），GONE=0、moved/new=0；全局树 **1482 文件 / 388 包**
+ *    （嵌套 387 + 根 @deepseek-ai/dsh）。相对 0.2.2-rc.5 基线的计数变化：tapIndex 6/2→8/3、admit 5/1→1/1、
+ *    authorizeIndex 12/4→2/1、authenticatedUrl 8/3→2/1、pre-step 25/24→36/34、inbox 48/14→57/17、
+ *    __DSH_BOOT__ 10/6→11/7、dsh-client-modules 5/4→6/4、DSH_HOME 73/16→81/19、session-format-catalog 7/5→10/8、
+ *    no-open 10/8→11/9、`dsh web:` 3/1→2/1、dsh.client 77/41→87/41、setDraft 49/10→57/12；新增 7 行：
+ *    webserver/authorize 8/5、webserver/request 11/9、webserver/entry-url 7/5、webserver/upgrade 8/5、
+ *    readResource 8/7、browserPeer 6/4、getOrigin 52/14；`COMPAT_BASELINE_FILES` 1306→1482。
  */
 export const DSH_TESTED_VERSIONS: readonly string[] = [
   '0.1.5-rc.1',
@@ -166,6 +203,7 @@ export const DSH_TESTED_VERSIONS: readonly string[] = [
   '0.2.2-rc.1',
   '0.2.2-rc.3',
   '0.2.2-rc.5',
+  '0.3.0-rc.2',
 ]
 /**
  * 适配等级。

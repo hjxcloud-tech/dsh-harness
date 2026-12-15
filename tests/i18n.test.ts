@@ -114,8 +114,14 @@ describe('词典机检（双语齐全 + 占位符一致，v2.6.0 批量新增文
     expect(t('compat.tone.ok')).toBe('已适配 ✓')
   })
 
-  it('高级设置四个子分区键齐备（重排后的分区标题，缺一个就少一行分组名）', () => {
-    for (const key of ['settings.section.advanced', 'settings.section.service', 'settings.section.profile', 'settings.section.update', 'settings.section.compat']) {
+  it('v3.2.0 设置页分区与卡片标题键齐备（基础→快捷→桥接→服务运行；服务内按启动/端点/远程/覆盖分组）', () => {
+    for (const key of [
+      'settings.section.basic', 'settings.section.service', 'settings.section.quick', 'settings.section.send',
+      'settings.section.profile', 'settings.section.update', 'settings.section.compat',
+      'settings.service.group.behavior', 'settings.service.group.endpoint', 'settings.service.group.remote',
+      'settings.service.group.overrides', 'settings.quick.group.control', 'settings.quick.group.maintain',
+      'settings.bridge.group.switch', 'settings.bridge.group.note', 'settings.bridge.group.interaction',
+    ]) {
       expect(i18nPair(key), `缺键 ${key}`).toBeTruthy()
     }
   })
@@ -177,66 +183,10 @@ describe('引用侧机检（代码用到的键必须在词典里，v2.8.6）', (
   })
 
   it('模板拼接的键族各自仍有多个同族键（整族被删会立刻显形）', () => {
-    for (const family of ['aed.kind.', 'aed.reason.', 'aed.fix.', 'compat.tone.', 'compat.verdict.']) {
+    for (const family of ['compat.tone.', 'compat.verdict.', 'backupRepair.phase.']) {
       const hits = I18N_KEYS.filter((k) => k.startsWith(family))
       expect(hits.length, `键族 ${family}* 只剩 ${String(hits.length)} 个`).toBeGreaterThanOrEqual(3)
     }
-  })
-
-  it('v2.8.6 AED 症状弹窗：✓／✗ 两组键齐备、条数与符号前缀符合要求', () => {
-    for (const key of [
-      'settings.repair.btn',
-      'settings.aed.symptomsLink',
-      'aed.symptoms.title',
-      'aed.symptoms.depNote',
-      'aed.symptoms.canTitle',
-      'aed.symptoms.cannotTitle',
-      'aed.symptoms.can',
-      'aed.symptoms.cannot',
-      'aed.symptoms.exitNote',
-    ]) {
-      expect(i18nPair(key), `缺键 ${key}`).toBeTruthy()
-    }
-    const can = i18nPair('aed.symptoms.can')
-    const cannot = i18nPair('aed.symptoms.cannot')
-    expect(can).toBeTruthy()
-    expect(cannot).toBeTruthy()
-    // 渲染时由弹窗自己加 ✓／✗，所以清单条目不得自带符号前缀；两组同字号也靠同一套 li 样式
-    if (can) {
-      expect(can[0].split('\n')).toHaveLength(6)
-      expect(can[1].split('\n')).toHaveLength(6)
-      for (const side of can) {
-        expect(side).not.toContain('✓')
-        expect(side).not.toContain('✗')
-        expect(side).not.toContain('· ')
-      }
-    }
-    if (cannot) {
-      expect(cannot[0].split('\n')).toHaveLength(3)
-      expect(cannot[1].split('\n')).toHaveLength(3)
-      for (const side of cannot) {
-        expect(side).not.toContain('✓')
-        expect(side).not.toContain('✗')
-      }
-    }
-  })
-
-  it('v2.8.6 文案定案：AED 正文里 dsh-fix 后面不得再带括号说明；旧的两条键必须已退役', () => {
-    applyLocale('zh')
-    const zh = t('settings.aed.desc')
-    applyLocale('en')
-    const en = t('settings.aed.desc')
-    applyLocale('zh')
-    for (const text of [zh, en]) {
-      expect(text.match(/dsh-fix\s*[（(]/), `dsh-fix 后仍有括号：${text}`).toBeNull()
-    }
-    // 依赖解释搬进弹窗首行小字，正文不再塞括号
-    expect(t('aed.symptoms.depNote')).toContain('dsh-fix')
-    // 上一轮的单一清单键与「不适用」整句键已拆成 can/cannot，不得复活
-    expect(i18nPair('aed.symptoms.points'), 'aed.symptoms.points 应已改名').toBeUndefined()
-    expect(i18nPair('aed.symptoms.scope'), 'aed.symptoms.scope 应已拆分删除').toBeUndefined()
-    expect(i18nPair('settings.aed.points'), 'settings.aed.points 应已退役').toBeUndefined()
-    expect(i18nPair('settings.aed.scope'), 'settings.aed.scope 应已退役').toBeUndefined()
   })
 })
 

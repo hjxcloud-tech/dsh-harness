@@ -1,6 +1,6 @@
 {
   "name": "dsh-obsidian-plugin",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "DeepSeek Harness 面板插件",
   "main": "main.js",
   "scripts": {
@@ -16,6 +16,7 @@
     "verify:source-kind": "node scripts/verify-source-kind-admission.mjs",
     "verify:package": "node scripts/verify-package-mode.mjs",
     "verify:setdraft": "node scripts/verify-setdraft-e2e.mjs",
+    "verify:at-source": "node scripts/verify-at-source-e2e.mjs",
     "release:check": "npm test && npm run lint && npm run typecheck && npm run check:review && npm run lint:review"
   },
   "devDependencies": {

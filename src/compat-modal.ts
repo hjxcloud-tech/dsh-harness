@@ -44,6 +44,7 @@ export class CompatNoticeModal extends Modal {
 
   onOpen(): void {
     const { contentEl } = this
+    contentEl.addClass('dsh-aed-modal')
     contentEl.createEl('h3', { text: this.opts.title })
     contentEl.createEl('p', { text: this.opts.body })
     if (this.opts.bullets && this.opts.bullets.length > 0) {

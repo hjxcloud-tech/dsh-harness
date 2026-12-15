@@ -197,16 +197,15 @@
   text-align: center;
 }
 
-/* DSH 版本行下的「阅读更新日志」超链接 */
-.dsh-changelog-link {
-  margin-top: var(--size-2-2);
-}
+/* 状态/插件信息行下的更新日志链接（a 自身带 dsh-changelog-link 类） */
+a.dsh-changelog-link,
 .dsh-changelog-link a {
   color: var(--text-accent);
   text-decoration: underline;
   cursor: pointer;
   font-size: var(--font-ui-smaller);
 }
+a.dsh-changelog-link:hover,
 .dsh-changelog-link a:hover {
   text-decoration: none;
   color: var(--interactive-accent-hover);
@@ -652,4 +651,279 @@
 }
 .dsh-symptom-text {
   color: var(--text-normal);
+}
+
+/* ==========================================================================
+   v3.2.0 设置页：分区层级 / 卡片分组 / 排版
+   - 顶部概览与「服务运行」等分区用轻量卡片承载，减少长列表的视觉噪音；
+   - 分区标题左侧细 accent 条 + 顶部分隔线，滚动时更容易定位；
+   - 仅用 Obsidian 主题变量，跟随明暗主题。
+   ========================================================================== */
+.dsh-settings-tab .dsh-settings-section {
+  margin-bottom: 6px;
+}
+.dsh-settings-tab .setting-item.setting-item-heading {
+  margin: 26px 0 10px;
+  padding: 18px 0 2px;
+  border: none;
+  border-top: 1px solid var(--background-modifier-border);
+  background: transparent;
+}
+.dsh-settings-tab .dsh-settings-overview + .dsh-settings-section .setting-item.setting-item-heading {
+  margin-top: 16px;
+  padding-top: 0;
+  border-top: none;
+}
+.dsh-settings-tab .setting-item.setting-item-heading .setting-item-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--font-ui-medium);
+  font-weight: 700;
+  color: var(--text-normal);
+  letter-spacing: 0.01em;
+}
+.dsh-settings-tab .setting-item.setting-item-heading .setting-item-name::before {
+  content: "";
+  flex: none;
+  width: 3px;
+  height: 1.05em;
+  border-radius: 2px;
+  background: var(--interactive-accent);
+}
+.dsh-settings-tab .dsh-settings-lead {
+  margin: -2px 0 10px;
+  max-width: 78ch;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  line-height: 1.65;
+}
+.dsh-settings-tab .dsh-settings-overview,
+.dsh-settings-tab .dsh-settings-card {
+  margin: 10px 0 14px;
+  padding: 2px 16px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m, 8px);
+  background: var(--background-secondary);
+}
+.dsh-settings-tab .dsh-settings-overview {
+  margin-top: 10px;
+  border-left: 3px solid var(--interactive-accent);
+}
+.dsh-settings-tab .dsh-settings-card .dsh-card-title {
+  margin: 12px 0 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.dsh-settings-tab .dsh-settings-card .dsh-card-summary {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.55;
+}
+.dsh-settings-tab .dsh-settings-card .dsh-settings-subblock {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+.dsh-settings-tab .dsh-settings-card .dsh-card-subtitle {
+  margin: 10px 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.dsh-settings-tab .dsh-settings-card .dsh-settings-subblock .setting-item.setting-item {
+  border-top: none;
+}
+.dsh-settings-tab .dsh-settings-card .dsh-settings-subblock + .setting-item.setting-item {
+  border-top: 1px solid var(--background-modifier-border);
+}
+.dsh-settings-tab .dsh-settings-warning {
+  margin: 4px 0 10px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--text-warning);
+  border-radius: var(--radius-s, 4px);
+  background: var(--background-primary);
+  color: var(--text-normal);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.55;
+}
+.dsh-settings-tab .dsh-settings-warning:empty {
+  display: none;
+}
+.dsh-settings-tab .dsh-settings-warning > div + div {
+  margin-top: 4px;
+}
+.dsh-settings-tab .dsh-settings-card .setting-item.setting-item,
+.dsh-settings-tab .dsh-settings-overview .setting-item.setting-item {
+  margin: 0;
+  padding: 12px 0;
+  border-top: none;
+}
+.dsh-settings-tab .dsh-settings-card .setting-item.setting-item + .setting-item.setting-item,
+.dsh-settings-tab .dsh-settings-overview .setting-item.setting-item + .setting-item.setting-item {
+  border-top: 1px solid var(--background-modifier-border);
+}
+.dsh-settings-tab .setting-item-description {
+  line-height: 1.6;
+}
+.dsh-settings-tab .setting-item.setting-item {
+  gap: 14px;
+}
+.dsh-settings-tab .setting-item-info {
+  min-width: 0;
+}
+
+/* ==========================================================================
+   v3.2.0 等待 / 提示弹窗：统一宽度、标题层级、动作行与进度信息
+   ========================================================================== */
+.modal:has(.dsh-aed-modal) {
+  --modal-width: min(720px, 92vw);
+}
+.modal:has(.dsh-install-modal) {
+  --modal-width: min(600px, 92vw);
+}
+.modal:has(.dsh-confirm-modal) {
+  --modal-width: min(620px, 92vw);
+}
+.modal:has(.dsh-cleanup-modal) {
+  --modal-width: min(680px, 92vw);
+}
+.modal:has(.dsh-changelog-modal) {
+  --modal-width: min(720px, 92vw);
+}
+.dsh-aed-modal h3,
+.dsh-install-modal h3,
+.dsh-cleanup-modal h3 {
+  margin: 0 0 8px;
+  font-size: var(--font-ui-large);
+  font-weight: 700;
+  line-height: 1.3;
+}
+.dsh-aed-modal > p,
+.dsh-install-modal > p,
+.dsh-cleanup-modal > p {
+  line-height: 1.6;
+}
+.dsh-modal-detail {
+  line-height: 1.6;
+}
+.dsh-modal-path {
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+  word-break: break-all;
+  color: var(--text-normal);
+}
+.dsh-modal-hint {
+  margin: 10px 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.6;
+}
+.dsh-modal-lead {
+  margin: 0 0 10px;
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  line-height: 1.6;
+}
+.dsh-modal-fail {
+  margin: 8px 0 0;
+  color: var(--text-error);
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+  line-height: 1.5;
+}
+.dsh-field-label {
+  display: block;
+  margin: 12px 0 4px;
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+  color: var(--text-normal);
+}
+.modal .dsh-path-input {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 2px;
+}
+.dsh-aed-modal .setting-item:last-child,
+.dsh-install-modal .setting-item:last-child,
+.dsh-cleanup-modal .setting-item:last-child {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--background-modifier-border);
+  justify-content: flex-end;
+}
+.dsh-aed-modal .setting-item:last-child .setting-item-control,
+.dsh-install-modal .setting-item:last-child .setting-item-control,
+.dsh-cleanup-modal .setting-item:last-child .setting-item-control {
+  margin-inline-start: auto;
+}
+.dsh-modal-bullets li {
+  line-height: 1.55;
+}
+.dsh-modal-danger {
+  line-height: 1.55;
+}
+
+/* 进度弹窗：当前动作、百分比 + 已用时、失败原因与提示 */
+.dsh-progress-current {
+  min-height: 1.5em;
+  margin: 0 0 10px;
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  line-height: 1.5;
+}
+.dsh-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-variant-numeric: tabular-nums;
+}
+.dsh-progress-meta .dsh-progress-text {
+  margin-top: 0;
+  text-align: left;
+}
+.dsh-progress-elapsed {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+.dsh-task-status {
+  margin: 10px 0 0;
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  line-height: 1.55;
+}
+.dsh-task-status.dsh-task-failed {
+  color: var(--text-error);
+  font-weight: 600;
+}
+.dsh-install-step-fail {
+  color: var(--text-error);
+}
+.dsh-install-step-fail .dsh-install-mark {
+  color: var(--text-error);
+}
+
+/* 面板「睡着了」时展示真实原因（此前只用于复制诊断，用户看不到） */
+.dsh-asleep-reason {
+  margin: 10px 0 0;
+  max-width: 520px;
+  padding: 8px 12px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m, 8px);
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  line-height: 1.55;
+  word-break: break-word;
 }

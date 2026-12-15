@@ -4,6 +4,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSyn
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { t } from './i18n'
+import { bridgeActiveNoteSource } from './bridge-active-note'
 
 /**
  * DSH 前端桥接（zero 源码改动）：利用 DSH 官方的用户扩展缝——
@@ -239,6 +240,7 @@ export function bridgeClientSource(): string {
     "\t\tvar exports = module.exports;",
     "\t\tconst inject = ['slots'];",
     "\t\tconst SLOT = 'conversation.input.left';",
+    ...bridgeClientVaultLines(),
     "\t\tfunction report(patch) {",
     "\t\t\twindow.__DSH_BRIDGE_CLIENT__ = Object.assign(window.__DSH_BRIDGE_CLIENT__ || {}, patch);",
     "\t\t\ttry {",
@@ -263,6 +265,8 @@ export function bridgeClientSource(): string {
     "\t\t}",
     "\t\tfunction apply(ctx) {",
     "\t\t\treport({ loaded: true, hasSlots: !!(ctx && ctx.slots) });",
+    "\t\t\ttry { initVaultBridge() } catch (_) {}",
+    "\t\t\ttry { registerObsidianSource(ctx) } catch (e) { report({ sourceError: String((e && e.message) || e) }) }",
     "\t\t\ttry {",
     "\t\t\t\tif (!ctx || !ctx.slots || typeof ctx.slots.inject !== 'function') { report({ detail: 'no-slots-api' }); return; }",
     "\t\t\t\tctx.slots.inject(SLOT, () => ctx.slots.register({ name: SLOT, id: 'dsh-obsidian-bridge' }, Entry));",
@@ -280,6 +284,141 @@ export function bridgeClientSource(): string {
     "",
   ]
   return LINES.join('\n')
+}
+
+/**
+ * 客户端半的「Obsidian 原生 @ 候选源」增量（v3.2.0）：
+ * - 接收父页 postMessage `dsh-vault-state`（路径/标题/打开列表/全库目录，无正文），
+ *   挂载时向父页发 `dsh-vault-request` 拉一次；
+ * - 用 `ctx.inject(['inputTriggers'])` 注册 `@` 源（name=obsidian，菜单最前）；
+ * - 空查询列当前笔记 + 已打开笔记；输入关键词搜索全库文本笔记（≤40 条）；
+ * - 选中返回原生文件 mention（`@"绝对路径"`），发送后由官方 fileReferenceRule 渲染/按需 read；
+ * - 不依赖 React；inputTriggers 缺失时只记遥测，不影响既有 setDraft/slots 路径。
+ */
+function bridgeClientVaultLines(): string[] {
+  return [
+    '\t\tvar __vaultCtx = null;',
+    '\t\tvar __vaultListeners = false;',
+    '\t\tfunction setVaultState(state) {',
+    '\t\t\ttry {',
+    '\t\t\t\tif (!state || typeof state !== "object") return;',
+    '\t\t\t\t__vaultCtx = state;',
+    '\t\t\t\twindow.__DSH_OBSIDIAN_CTX__ = state;',
+    '\t\t\t\ttry { window.dispatchEvent(new CustomEvent("dsh-obsidian-state", { detail: state })) } catch (_) {}',
+    '\t\t\t} catch (_) {}',
+    '\t\t}',
+    '\t\tfunction vaultState() {',
+    '\t\t\ttry { return window.__DSH_OBSIDIAN_CTX__ || __vaultCtx || null } catch (_) { return __vaultCtx || null }',
+    '\t\t}',
+    '\t\tfunction requestVaultState() {',
+    '\t\t\ttry { if (window.top !== window.self) window.parent.postMessage({ type: "dsh-vault-request" }, "*") } catch (_) {}',
+    '\t\t}',
+    '\t\tfunction initVaultBridge() {',
+    '\t\t\tif (__vaultListeners) return;',
+    '\t\t\t__vaultListeners = true;',
+    '\t\t\ttry {',
+    '\t\t\t\twindow.addEventListener("message", function (ev) {',
+    '\t\t\t\t\tvar d = ev && ev.data;',
+    '\t\t\t\t\tif (d && d.type === "dsh-vault-state" && d.state) setVaultState(d.state);',
+    '\t\t\t\t});',
+    '\t\t\t\twindow.addEventListener("focus", function () { requestVaultState() });',
+    '\t\t\t\twindow.addEventListener("pageshow", function () { requestVaultState() });',
+    '\t\t\t} catch (_) {}',
+    '\t\t\trequestVaultState();',
+    '\t\t\tsetTimeout(requestVaultState, 1200);',
+    '\t\t}',
+    '\t\tfunction formatVaultMentionClient(p) {',
+    '\t\t\tvar s = String(p == null ? "" : p).trim();',
+    '\t\t\tif (!s || /["\\r\\n\\t]/.test(s)) return "";',
+    '\t\t\treturn \'@"\' + s + \'"\';',
+    '\t\t}',
+    '\t\tfunction basenameOf(p) {',
+    '\t\t\tvar a = String(p || "").split(/[\\\\/]/).filter(Boolean);',
+    '\t\t\treturn a.length ? a[a.length - 1] : "";',
+    '\t\t}',
+    '\t\tfunction normalizeVaultQuery(req) {',
+    '\t\t\tvar q = String((req && req.query) || "").trim().toLowerCase();',
+    '\t\t\tq = q.replace(/^@+/, "").replace(/^"+/, "");',
+    '\t\t\treturn q;',
+    '\t\t}',
+    '\t\tfunction createObsidianSource() {',
+    '\t\t\treturn {',
+    '\t\t\t\ttrigger: "@",',
+    '\t\t\t\tname: "obsidian",',
+    '\t\t\t\torder: -1,',
+    '\t\t\t\tshowGroupTitle: false,',
+    '\t\t\t\tcandidates: async function (_session, req) {',
+    '\t\t\t\t\tvar st = vaultState();',
+    '\t\t\t\t\tif (!st || !st.enabled || !st.vaultRoot) { if (!st) requestVaultState(); return []; }',
+    '\t\t\t\t\tvar q = normalizeVaultQuery(req);',
+    '\t\t\t\t\tvar zh = false;',
+    '\t\t\t\t\ttry { zh = /^zh/i.test(String((document.documentElement && document.documentElement.lang) || navigator.language || "")) } catch (_) {}',
+    '\t\t\t\t\tvar activeTag = zh ? "当前笔记" : "Current note";',
+    '\t\t\t\t\tvar openTag = zh ? "已打开" : "Open";',
+    '\t\t\t\t\tvar seen = {};',
+    '\t\t\t\t\tvar items = [];',
+    '\t\t\t\t\tfunction add(note, kind) {',
+    '\t\t\t\t\t\tif (!note || !note.path || seen[note.path]) return;',
+    '\t\t\t\t\t\tvar title = note.title || basenameOf(note.path);',
+    '\t\t\t\t\t\tvar mention = formatVaultMentionClient(note.path);',
+    '\t\t\t\t\t\tif (!mention) return;',
+    '\t\t\t\t\t\tvar rel = String(note.relPath || note.path || "").replace(/\\\\/g, "/");',
+    '\t\t\t\t\t\tif (q) { var hay = (title + " " + rel + " " + note.path).toLowerCase(); if (hay.indexOf(q) < 0) return; }',
+    '\t\t\t\t\t\tseen[note.path] = 1;',
+    '\t\t\t\t\t\tvar parent = rel.indexOf("/") >= 0 ? rel.slice(0, rel.lastIndexOf("/")) : "";',
+    '\t\t\t\t\t\tvar tag = kind === "active" ? activeTag : kind === "open" ? openTag : "";',
+    '\t\t\t\t\t\tvar desc = tag ? (parent ? tag + " · " + parent : tag) : parent;',
+    '\t\t\t\t\t\tvar score = kind === "active" ? 0 : kind === "open" ? 1 : (q && title.toLowerCase().indexOf(q) === 0 ? 2 : 3);',
+    '\t\t\t\t\t\titems.push({ score: score, item: { name: title, label: title, description: desc, icon: "file", section: "Obsidian", value: JSON.stringify({ path: note.path, title: title, mention: mention }) } });',
+    '\t\t\t\t\t}',
+    '\t\t\t\t\tvar open = Array.isArray(st.open) ? st.open : [];',
+    '\t\t\t\t\tvar notes = Array.isArray(st.notes) ? st.notes : [];',
+    '\t\t\t\t\tif (st.active) add(st.active, "active");',
+    '\t\t\t\t\tif (!q) {',
+    '\t\t\t\t\t\tfor (var i = 0; i < open.length; i++) add(open[i], "open");',
+    '\t\t\t\t\t} else {',
+    '\t\t\t\t\t\tfor (var j = 0; j < open.length; j++) add(open[j], "open");',
+    '\t\t\t\t\t\tfor (var k = 0; k < notes.length; k++) add(notes[k], "note");',
+    '\t\t\t\t\t}',
+    '\t\t\t\t\titems.sort(function (a, b) { return a.score - b.score });',
+    '\t\t\t\t\tvar out = [];',
+    '\t\t\t\t\tfor (var n = 0; n < items.length && out.length < 40; n++) out.push(items[n].item);',
+    '\t\t\t\t\treturn out;',
+    '\t\t\t\t},',
+    '\t\t\t\tonPick: function (pick) {',
+    '\t\t\t\t\tvar v = {};',
+    '\t\t\t\t\ttry { v = JSON.parse((pick && pick.candidate && pick.candidate.value) || "{}") } catch (_) {}',
+    '\t\t\t\t\tif (!v || !v.mention) return undefined;',
+    '\t\t\t\t\treturn { insert: { source: "obsidian", ref: v.mention, label: v.title || basenameOf(v.path), appearance: "file", clipboardText: v.mention } };',
+    '\t\t\t\t},',
+    '\t\t\t\topenReference: function (_session, ref) {',
+    '\t\t\t\t\tif (!ref || ref.appearance !== "file") return false;',
+    '\t\t\t\t\tvar path = String(ref.ref || "").replace(/^@/, "").replace(/^"|"$/g, "");',
+    '\t\t\t\t\ttry { if (window.top !== window.self) { window.parent.postMessage({ type: "dsh-open-in-obsidian", path: path }, "*"); return true } } catch (_) {}',
+    '\t\t\t\t\treturn false;',
+    '\t\t\t\t},',
+    '\t\t\t\tcodec: {',
+    '\t\t\t\t\tclipboardText: function (ref) { return String(ref || "") },',
+    '\t\t\t\t\tserialize: function (ref) { return Promise.resolve(String(ref || "")) },',
+    '\t\t\t\t},',
+    '\t\t\t};',
+    '\t\t}',
+    '\t\tfunction registerObsidianSource(ctx) {',
+    '\t\t\tif (!ctx || typeof ctx.inject !== "function") { report({ source: "no-inject" }); return; }',
+    '\t\t\tctx.inject(["inputTriggers"], function (scope) {',
+    '\t\t\t\ttry {',
+    '\t\t\t\t\tvar api = scope && scope.inputTriggers;',
+    '\t\t\t\t\tif (!api || typeof api.registerSource !== "function") {',
+    '\t\t\t\t\t\ttry { api = scope && typeof scope.get === "function" ? scope.get("inputTriggers") : null } catch (_) { api = null }',
+    '\t\t\t\t\t}',
+    '\t\t\t\t\tif (!api || typeof api.registerSource !== "function") { report({ source: "no-inputTriggers" }); return; }',
+    '\t\t\t\t\tvar run = function () { return api.registerSource(createObsidianSource()) };',
+    '\t\t\t\t\tif (typeof scope.effect === "function") scope.effect(run, "dsh-obsidian: @ source"); else run();',
+    '\t\t\t\t\treport({ sourceRegistered: true });',
+    '\t\t\t\t} catch (e) { report({ sourceError: String((e && e.message) || e) }); }',
+    '\t\t\t});',
+    '\t\t}',
+  ]
 }
 
 /**
@@ -856,6 +995,115 @@ export function bridgePluginSource(): string {
     "    return new URL(conn.authenticatedUrl('http://127.0.0.1/')).searchParams.get(EMBED_TOKEN_QUERY) || ''",
     '  } catch { return \'\' }',
     '}',
+    // 2026-12-14（DSH 0.3.0 适配）：0.3.0 把准入从 connection 实例搬到了 webserver 事件上——
+    // `webserver/authorize`（bail）由 connection 注册浏览器信任栅栏（Host / sec-fetch-site / Origin
+    // 三道闸，凭据合法也拦），`webserver/request`（waterfall）由 token 插件完成 `/?token=` → 303 +
+    // `SameSite=Strict` cookie 的交换。桥接因此只能在**事件层**插队：`{prepend:true}` 走 unshift，
+    // 排在上述两条监听器之前。0.3.0 的 connection 上面已经没有 authenticatedUrl / requestRejection /
+    // authorizeIndex（`admit()` 仍在，但 `/api` 不再经它，且栅栏在 authorize 事件里先返回 deny），
+    // 旧的三包裹无从下手，故新增本组函数；旧分支一字未改。
+    'function embedPathOf(req) {',
+    '  try {',
+    '    const u = req && req.url',
+    // 0.3.0 的 `webserver/authorize` 传进来的是 WebAuthRequest（url 是 URL 对象），
+    // `webserver/request` 传的是 node:http 的 IncomingMessage（url 是相对路径串），两种都认。
+    "    if (u && typeof u.pathname === 'string') return u.pathname",
+    "    return new URL(String(u || ''), 'http://dsh.invalid').pathname",
+    "  } catch { return '' }",
+    '}',
+    // 取 token：0.3.0 删了 `conn.authenticatedUrl()`。改向官方收集器要——token 插件自己就在
+    // `webserver/entry-url` 上 push 一条带 `?token=` 的登录链接
+    // （dsh-host-authentication-token/src/index.ts:200-202），event 为 emit 模式、中途不做隔离过滤，
+    // 因此这里 emit 一次即可拿到与本进程一致的 token。
+    'function embedTokenV3(httpCtx, baseUrl) {',
+    '  try {',
+    "    if (!httpCtx || typeof httpCtx.emit !== 'function' || !httpCtx.webServer) return ''",
+    "    let base = String(baseUrl || '')",
+    "    if (!base && typeof httpCtx.webServer.getOrigin === 'function') {",
+    "      try { base = httpCtx.webServer.getOrigin() } catch (_) { return '' }",
+    '    }',
+    "    if (!base) return ''",
+    '    const entries = []',
+    "    httpCtx.emit('webserver/entry-url', base, entries)",
+    '    for (let i = 0; i < entries.length; i++) {',
+    "      const url = String((entries[i] && entries[i].url) || '')",
+    '      if (!url) continue',
+    "      const token = new URL(url).searchParams.get(EMBED_TOKEN_QUERY) || ''",
+    '      if (token) return token',
+    '    }',
+    '  } catch (_) {}',
+    "  return ''",
+    '}',
+    // 凭据判据（全部与本次进程 token 全等比较；不命中一律 false，让原判生效）：
+    //  ① `Authorization: Bearer <本次 token>` 全等（桥接脚本给 fetch/XHR/Worker 追加的形态）；
+    //  ② `ob=1` 且 query token 与本次 token 全等（嵌入面板的 index 地址形态）；
+    //  ③ 仅 upgrade 传输（WebSocket 握手）接受裸 query token：浏览器 WebSocket API 不能设置
+    //     Authorization 头，桥接脚本只能给 ws URL 追 `?token=`；HTTP API 的裸 query token 仍不放行。
+    // 命中凭据只是「可以放行」的必要条件，还必须过 Host 闸（见 embedHostAccepted）。
+    'function embedCredentialMatch(req, token) {',
+    '  try {',
+    "    if (embedHeader(req, 'authorization') === 'Bearer ' + token) return true",
+    '    const sp = embedParams(req)',
+    '    if (!sp || sp.get(EMBED_TOKEN_QUERY) !== token) return false',
+    "    if (sp.get(EMBED_MARKER_QUERY) === '1') return true",
+    "    if (req && req.transport === 'upgrade') return true",
+    '  } catch (_) {}',
+    '  return false',
+    '}',
+    // 把 Node/WHATWG 两种 headers 统一成可改写的普通对象（小写键）；失败返回 null（按不通过处理）。
+    'function embedHeaderPairs(headers) {',
+    '  const out = {}',
+    '  try {',
+    '    if (!headers) return out',
+    "    if (typeof headers.forEach === 'function' && typeof headers.get === 'function') {",
+    '      headers.forEach((value, name) => { out[String(name).toLowerCase()] = String(value) })',
+    '      return out',
+    '    }',
+    '    const keys = Object.keys(headers)',
+    '    for (let i = 0; i < keys.length; i++) {',
+    '      const value = headers[keys[i]]',
+    '      if (value === undefined) continue',
+    "      out[String(keys[i]).toLowerCase()] = Array.isArray(value) ? value.map(String) : String(value)",
+    '    }',
+    '    return out',
+    '  } catch (_) { return null }',
+    '}',
+    // 绝对 URL：0.3.0 的 Webserver 把 authorize/request 的 target 归一成相对路径（`http://x/...`）或
+    // URL 对象；统一成字符串交给 connection.admit()。Host 闸只读 headers，带上它只为契约完整。
+    'function embedAbsUrl(req) {',
+    '  try {',
+    '    const u = req && req.url',
+    "    if (u && typeof u.href === 'string') return u.href",
+    "    return new URL(String(u || '/'), 'http://dsh.invalid').href",
+    "  } catch (_) { return 'http://dsh.invalid/' }",
+    '}',
+    // 0.3.0 的浏览器信任栅栏（dsh-client-connection/src/api-request-trust.ts）有三道闸：
+    // ① Host 必须是 loopback / 监听绑定地址 / trustedHosts（DNS rebinding 防线）；
+    // ② Sec-Fetch-Site: cross-site 拒绝；③ Origin 必须是同一 http(s) authority。
+    // 嵌入面板是**跨站** iframe（app://obsidian.md）：首屏导航本就带 cross-site，iframe 内 API/WS
+    // 也可能带跨站标记（沙盒 iframe / 未来宿主形态），故凭据路径不能要求 ②③ 成立——否则等于把
+    // 0.2.x 的嵌入能力拿掉（验收 A4：Bearer 在跨站头下也要 200）。但 ① 必须保留：伪造 Host 即使
+    // 带合法 token 也必须是 403（0.2.x 的 admit 包裹只在原判 401 时放行，403 原样返回，同一底线）。
+    // 做法：拿掉浏览器标记与凭据头后调一次 connection.admit()——Host 闸由上游权威判据执行
+    // （含 trustedHosts / 绑定地址，这份配置桥接自己拿不到）；cookie/authorization 也拿掉，
+    // 避免只做 Host 校验时触发认证副作用（不创建/续期 Login Peer）。只有 rejection===403 判 Host
+    // 不可信；401/503/peer 都说明 Host 已通过（401 只是因为我们拿掉了凭据）。
+    'function embedHostAccepted(req, conn) {',
+    '  try {',
+    "    if (!conn || typeof conn.admit !== 'function') return false",
+    '    if (conn.disposed === true) return false',
+    '    const headers = embedHeaderPairs(req && req.headers)',
+    '    if (!headers) return false',
+    '    delete headers.origin',
+    "    delete headers['sec-fetch-site']",
+    '    delete headers.cookie',
+    '    delete headers.authorization',
+    '    const admission = conn.admit({ headers: headers, method: req && req.method, url: embedAbsUrl(req) })',
+    '    if (!admission) return false',
+    "    if ('rejection' in admission) return admission.rejection !== 403",
+    '    return true',
+    '  } catch (_) { return false }',
+    '}',
     'function embedPatchAuth(conn, token) {',
     '  const proto = Object.getPrototypeOf(conn)',
     '  if (!proto || proto.__dshEmbedPatched) return',
@@ -917,9 +1165,100 @@ export function bridgePluginSource(): string {
     '    }',
     '  }',
     '}',
+    /**
+     * 2026-12-14（DSH 0.3.0-rc.1）：事件级嵌入适配器，只在新版分支被调用。
+     *
+     * 两条 prepend 监听器各管一段：
+     *  · `webserver/authorize`（bail）——凭据全等且 Host 闸通过时返回 `{kind:'allow', peer: conn.browserPeer}`。
+     *    这条事件同时服务 `/api` 的 HTTP 请求与 WebSocket 升级（dsh-host-webserver:635 / :719），
+     *    一次覆盖两条通道，等价于 0.2.x 里包 `admit()` 的效果。Host 闸用上游 `conn.admit()`
+     *    去掉浏览器标记与凭据后判一次，伪造 Host 仍落回 403；匿名路由不插队。
+     *  · `webserver/request`（waterfall）——`GET|HEAD` + `/` + `ob=1` + token 全等时，用
+     *    `webServer.readResource(Fetch Request, peer)` 直接取渲染结果写回，绕开"303 + SameSite=Strict
+     *    cookie"那条在跨站 iframe 里天生不可用的路径。
+     *
+     * 为什么必须 `prepend`：`ctx.bail` / `ctx.waterfall` 都按注册顺序取第一个决定/第一个消费者，
+     * connection 的栅栏与 token 插件的 303 都比桥接早注册，不加 prepend 永远轮不到。
+     */
+    'function embedPatchAuthV3(conn, token, httpCtx) {',
+    // 幂等靠这里自己的标记：0.3.0 没有可包裹的原型方法，`__dshEmbedPatched` 那套在 V3 上用不上
+    '  if (embedAuthV3Done) return false',
+    '  const peer = conn && conn.browserPeer',
+    '  const server = httpCtx && httpCtx.webServer',
+    "  if (!peer || !server || typeof httpCtx.on !== 'function') return false",
+    // Host 闸依赖 connection.admit()（0.3.0 仍在）；缺失就宁可 idle，也不做无 Host 校验的放行。
+    "  if (typeof conn.admit !== 'function') return false",
+    "  if (typeof server.readResource !== 'function' || typeof server.getOrigin !== 'function') return false",
+    '  embedAuthV3Done = true',
+    '  httpCtx.on(\'webserver/authorize\', (request, policy) => {',
+    '    try {',
+    // 匿名路由（/connect、静态资源等）由上游自己的匿名判定处理：桥接不插队，也不放宽 fence。
+    "      if (policy === 'anonymous') return undefined",
+    '      if (!embedCredentialMatch(request, token)) return undefined',
+    // Host 闸必须保留：伪造 Host + 合法 token 仍落回上游 403（见 embedHostAccepted）。
+    '      if (!embedHostAccepted(request, conn)) return undefined',
+    '      return { kind: \'allow\', peer: peer }',
+    '    } catch (_) {}',
+    // 返回 undefined 而不是 deny：非嵌入请求必须落回 connection 的原判（仍是 401/403），
+    // connection 的浏览器信任栅栏一行不放宽。
+    '    return undefined',
+    '  }, { prepend: true })',
+    '  httpCtx.on(\'webserver/request\', async (request, response, next) => {',
+    '    try {',
+    "      if (!request || (request.method !== 'GET' && request.method !== 'HEAD')) return next()",
+    "      if (embedPathOf(request) !== '/') return next()",
+    '      if (!embedCredentialMatch(request, token)) return next()',
+    // 直发 index 同样先过 Host 闸（Host 不合法就交回上游，让 token 交换/围栏按原样处理）。
+    '      if (!embedHostAccepted(request, conn)) return next()',
+    '      if (peer && peer.signal && peer.signal.aborted) return next()',
+    '      const headers = new Headers()',
+    '      const raw = (request && request.headers) || {}',
+    '      for (const name of Object.keys(raw)) {',
+    '        const value = raw[name]',
+    '        for (const item of Array.isArray(value) ? value : [value]) {',
+    '          if (item !== undefined) headers.append(name, String(item))',
+    '        }',
+    '      }',
+    "      const target = new URL(String(request.url || '/'), server.getOrigin())",
+    '      const rendered = await server.readResource(new Request(target, { method: request.method, headers: headers }), peer)',
+    '      const out = {}',
+    '      rendered.headers.forEach((value, name) => { out[name] = value })',
+    '      if (request.method === \'HEAD\') {',
+    '        response.writeHead(rendered.status, out)',
+    '        response.end()',
+    '        return',
+    '      }',
+    '      const body = Buffer.from(await rendered.arrayBuffer())',
+    '      response.writeHead(rendered.status, out)',
+    '      response.end(body)',
+    '      return',
+    '    } catch (err) {',
+    // 直发失败不能把请求挂在这里：未发头就交回后继（303 / cookie 流程/401 页面仍可走），
+    // 已发头则只能断开（半截响应无法回收）。
+    '      try {',
+    '        if (!response.headersSent) return next()',
+    '      } catch (_) {}',
+    '      try { response.destroy() } catch (_) {}',
+    '    }',
+    '  }, { prepend: true })',
+    '  return true',
+    '}',
     'let embedDone = false',
+    // 旧 0.2.x 分支是否已接管（一旦认出 authenticatedUrl 就为真，V3 不得再抢）
+    'let embedLegacyActive = false',
     "let embedToken = ''",
     'let embedLogged = false',
+    // V3 需要 connection（且必须在同时注入 connection.authentication 的作用域里拿，否则
+    // conn.admit() 内部访问 this.authentication 会被 Cordis 的注入守卫拒绝）与 webServer
+    // 两个注入到齐才能装；故先暂存，最后一个到齐时再激活。
+    'let embedConn = null',
+    'let embedHttpCtx = null',
+    // 已定案（装上了，或已明确 idle 并打过日志）：0.3.0 上激活可能发生在 token 插件注册收集器之前，
+    // 需要一次延后重试，故用独立标记而不是「首次尝试」标记
+    'let embedV3Settled = false',
+    'let embedAuthV3Done = false',
+    'let embedEntryHooked = false',
+    'let embedEntryBase = null',
     'function embedLog(msg) {',
     '  if (embedLogged) return',
     '  embedLogged = true',
@@ -931,7 +1270,17 @@ export function bridgePluginSource(): string {
     '  if (embedDone) return',
     '  embedDone = true',
     '  try {',
-    "    if (!conn || typeof conn.authenticatedUrl !== 'function') { embedLog('no browser-auth API (pre-0.1.2) — idle'); return }",
+    '    if (!conn || typeof conn.authenticatedUrl !== \'function\') {',
+    // 2026-12-14：0.3.0 的 connection 不再提供 `authenticatedUrl()`（requestRejection /
+    // authorizeIndex 同时搬进 token 插件内部），浏览器认证整体改由 webserver 事件承载，转交 V3。
+    // V3 的 conn 必须来自 `ctx.inject(['connection', 'connection.authentication'], …)`：
+    // 0.3.0-rc.2 实测，在只注入 connection 的作用域里调 conn.admit() 会抛
+    // `cannot get property "connection.authentication" without inject`（Host 闸拿不到判据）。
+    // 若连 admit 都没有（很老的 DSH），才按旧日志直接留痕。
+    '      if (!conn || typeof conn.admit !== \'function\') embedLog(\'no browser-auth API (pre-0.1.2) — idle\')',
+    '      return',
+    '    }',
+    '    embedLegacyActive = true',
     '    const token = embedTokenOf(conn)',
     "    if (!token) { embedLog('token parse empty'); return }",
     '    embedPatchAuth(conn, token)',
@@ -939,15 +1288,92 @@ export function bridgePluginSource(): string {
     '    embedToken = token',
     "  } catch (err) { embedLog('unexpected: ' + (err && err.message)) }",
     '}',
+    // webServer 注入回调：先落 V3 激活（可能 connection 还没到，故 embedActivateV3 自身做双就绪判定），
+    // 再做 tapIndex 注入——两者互不依赖，任一先到都不影响另一个。
+    'function embedActivateHttp(httpCtx) {',
+    '  embedHttpCtx = httpCtx || null',
+    '  embedActivateV3()',
+    '}',
+    // V3 的 connection 注入回调（带 connection.authentication 作用域，见 apply 里第二个 inject）。
+    'function embedActivateV3Conn(conn) {',
+    '  if (embedLegacyActive) return',
+    '  embedConn = conn || null',
+    '  embedActivateV3()',
+    '}',
+    'function embedActivateV3(baseUrl) {',
+    '  if (embedV3Settled || embedLegacyActive) return',
+    '  const conn = embedConn',
+    '  const httpCtx = embedHttpCtx',
+    '  if (!conn || !httpCtx) return',
+    '  try {',
+    // 特性探测，不比较版本号：0.3.0 的特征是「webserver 事件 + readResource/getOrigin +
+    // browserPeer + admit」齐备，而 authenticatedUrl/requestRejection/authorizeIndex 全无。
+    // 上游后续小版本若再搬，这里会自然退回 idle，不会假装成已适配。
+    '    const server = httpCtx.webServer',
+    '    if (!server || typeof httpCtx.on !== \'function\'',
+    "      || typeof server.readResource !== 'function' || typeof server.getOrigin !== 'function') {",
+    "      embedLog('no browser-auth API (pre-0.1.2) — idle')",
+    '      embedV3Settled = true',
+    '      return',
+    '    }',
+    "    if (typeof conn.admit !== 'function' || !conn.browserPeer) {",
+    "      embedLog('v3 adapter unavailable')",
+    '      embedV3Settled = true',
+    '      return',
+    '    }',
+    '    const token = embedTokenV3(httpCtx, baseUrl)',
+    '    if (!token) {',
+    // 2026-12-14 实测：本插件在 patch 层、比 web 组合先 apply，激活瞬间 token 插件还没在
+    // `webserver/entry-url` 上注册收集器（实测 entries=0，而 getOrigin() 已可用），故这次取不到。
+    // 启动末尾 CLI 会 emit 一次该事件来打印登录链接——那就是可用的就绪信号：收到后、本轮 emit
+    // 的其它监听器（含 token 插件的）跑完，再自己 emit 一次即可取到 token。
+    '      if (!baseUrl) { embedWaitEntryUrl(httpCtx); return }',
+    "      embedLog('v3 token unavailable')",
+    '      embedV3Settled = true',
+    '      return',
+    '    }',
+    '    if (!embedPatchAuthV3(conn, token, httpCtx)) {',
+    "      embedLog('v3 adapter unavailable')",
+    '      embedV3Settled = true',
+    '      return',
+    '    }',
+    '    embedToken = token',
+    '    embedV3Settled = true',
+    "    embedLog('v3 adapter active (token len ' + String(token.length) + ')')",
+    "  } catch (err) { embedLog('unexpected: ' + (err && err.message)) }",
+    '}',
+    'function embedWaitEntryUrl(httpCtx) {',
+    '  if (embedEntryHooked) return',
+    '  embedEntryHooked = true',
+    '  try {',
+    "    httpCtx.on('webserver/entry-url', (baseUrl) => {",
+    '      if (embedV3Settled) return',
+    "      embedEntryBase = String(baseUrl || '')",
+    '      queueMicrotask(() => {',
+    '        if (embedV3Settled) return',
+    '        embedActivateV3(embedEntryBase)',
+    '      })',
+    '    })',
+    "  } catch (_) {}",
+    '}',
     '',
     bridgeEditInjectSource(),
+    '',
+    bridgeActiveNoteSource(),
     '',
     'export function apply(ctx) {',
     "  try { console.log('[dsh-obsidian-bridge] apply called') } catch (_) {}",
     "  ctx.inject(['connection'], (actx) => {",
     '    try { embedActivate(actx.connection) } catch (_) {}',
     '  })',
+    // 0.3.0 的 V3 分支：与 connection.authentication 同作用域注入，conn.admit() 的 Host 闸才拿得到
+    // 认证服务（实测只注入 connection 时抛 `cannot get property "connection.authentication" without inject`）。
+    // 旧版没有该服务时此回调不会触发，旧路径不受影响。
+    "  ctx.inject(['connection', 'connection.authentication'], (actx) => {",
+    '    try { embedActivateV3Conn(actx.connection) } catch (_) {}',
+    '  })',
     "  ctx.inject(['webServer'], (httpCtx) => {",
+    '    try { embedActivateHttp(httpCtx) } catch (_) {}',
     '    httpCtx.effect(',
     "      () => httpCtx.webServer.tapIndex((html) => {",
     "        const embedVar = embedToken ? '<script>window.__DSH_EMBED_TOKEN__=' + JSON.stringify(embedToken) + ';</script>' : ''",
@@ -979,6 +1405,9 @@ export function bridgePluginSource(): string {
     '  } catch (err) {',
     "    try { console.warn('[dsh-obsidian-bridge] pre-step unavailable:', err && err.message) } catch (_) {}",
     '  }',
+    // v3.2.0：当前 Obsidian 笔记上下文（systemPrompt.context）与会话级 Vault 写授权（pre-step）。
+    // 独立 setup：所有能力特性探测 + try/catch，不改变上面的选区编辑/嵌入适配逻辑。
+    '  try { bridgeSetupActiveNote(ctx) } catch (_) {}',
     '}',
     '',
   ].join('\n')

@@ -3,11 +3,22 @@ import { execFile, execFileSync, spawn } from 'node:child_process'
 import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DSH_ADAPTED_MAX_TESTED } from './compat'
 import { isDshRepo } from './detector'
 import { hasBin as hasBinInEnv, invalidateRefreshedPath, refreshedEnv } from './exec-env'
 import { t } from './i18n'
+import { tr } from './i18n-fallback'
+import {
+  applyNodeRuntimeEnv,
+  applyNodeRuntimeToProcess,
+  ensureNodeRuntime,
+  nodeRuntimeNote,
+  type EnsureNodeResult,
+  type NodeRuntime,
+  type NodeRuntimeOptions,
+} from './node-runtime'
 import { profileStartupCommand, repoStartupTail } from './service-manager'
-import { DSH_MIN_SUPPORTED, getCliDshVersion, isKnownIncompatibleDsh, killProcessTree, NPM_INSTALL_FETCH_FLAGS } from './updater'
+import { DSH_MIN_SUPPORTED, isKnownIncompatibleDsh, killProcessTree, NPM_INSTALL_FETCH_FLAGS } from './updater'
 import { resolveExec } from './win-exec'
 
 /** 安装结果。 */
@@ -18,21 +29,53 @@ export interface InstallResult {
   dir?: string
   /** 全局 CLI（dsh）是否可用（安装成功或本已存在）；false 表示安装失败需回退仓库形态。 */
   cliOk?: boolean
+  /** 实际读回的全局 CLI 版本（空串=未读到/未安装）。 */
+  cliVersion?: string
+  /** 全局 CLI 的安装目标 spec（如 `@deepseek-ai/dsh@0.3.0-rc.2` 或 `@deepseek-ai/dsh@latest`）。 */
+  cliSpec?: string
+  /** 目标 DSH 版本（Node 约束与 adapted CLI 目标据此推导）。 */
+  targetDshVersion?: string
+  /** Node 运行时证据：本次实际使用的 node 版本/路径/来源（便携 or 本机）。 */
+  node?: NodeRuntime
+}
+
+/**
+ * 全局 CLI 安装目标（v3.2.0：一键安装/重装默认装实测上界版本，不再默认 `@latest`）。
+ * 更新流程（updater.checkCliUpdate / pullCliUpdate）不受影响，仍按用户渠道装最新。
+ */
+export interface CliInstallOptions {
+  /**
+   * 显式钉住 npm spec（如 `@deepseek-ai/dsh@0.2.2-rc.5`）；优先于 cliTarget。
+   * 仅接受 `@deepseek-ai/dsh@<semver>` 形态，非法值会被忽略（回落到 cliTarget 默认）。
+   */
+  cliSpec?: string
+  /** CLI 目标：`adapted`=实测适配上界 `DSH_ADAPTED_MAX_TESTED`（缺省）；`latest`=npm `@latest`。 */
+  cliTarget?: 'adapted' | 'latest'
+  /**
+   * 已装 CLI 与目标不同时也强制安装目标（「卸载并重装」流程传 true：即使全局卸载没清干净，
+   * 也保证最后装的是实测上界版本，而不是残留的旧版本）。
+   */
+  forceCli?: boolean
+  /** 目标 DSH 版本（决定 Node engines 与 adapted 目标的具体 CLI 版本）；缺省 `DSH_ADAPTED_MAX_TESTED`。 */
+  dshVersion?: string
 }
 
 /** 安装选项（测试可注入）。 */
-export interface InstallOptions {
+export interface InstallOptions extends CliInstallOptions {
   cloneUrl?: string
   exec?: typeof execFile
   hasBin?: (name: string) => boolean
   /** 安装进度回调（克隆中/装依赖中/完成）；percent 为 0–100 进度（可选）。 */
   onStep?: (step: string, percent?: number) => void
   /**
-   * 全局 CLI 的安装目标（v2.9.8）。缺省 `@deepseek-ai/dsh@latest`。
-   * 「卸载并重装」流程会把它钉到重装前的版本，避免重装反而把用户升到的新版本**降级**
-   * （11-16 真机：更新到 0.2.2-rc.3 后执行重装，重装按 latest 装回 0.2.2-rc.1）。
+   * Node 运行时解析/安装注入（测试用）。缺省走 `ensureNodeRuntime`（复用便携/本机 Node，
+   * 或下载匹配目标 DSH engines 的便携 Node）。注入后不触碰真实网络/磁盘。
    */
-  cliSpec?: string
+  ensureNode?: (opts: NodeRuntimeOptions) => Promise<EnsureNodeResult>
+  /** 便携 Node 安装根（缺省 `~/.dsh-obsidian/node`；测试/自定义用）。 */
+  nodeRootDir?: string
+  /** 显式 Node engines 覆盖（缺省按目标 DSH 版本表推导）。 */
+  nodeEngines?: string
 }
 
 /** 依赖状态。 */
@@ -325,31 +368,43 @@ async function installGitFromMirror(onStep: (step: string, percent?: number) => 
   }
 }
 
-/** winget 失败后：从 npmmirror 镜像下载 Node.js LTS（latest-v22.x 主线）并静默安装（binary API 解析）。 */
-async function installNodeFromMirror(onStep: (step: string, percent?: number) => void): Promise<{ ok: boolean; message: string }> {
-  onStep(t('install.depMirror'), 32)
-  const files = fetchMirrorJson('https://registry.npmmirror.com/-/binary/node/latest-v22.x/')
-  const msi = files === null ? null : pickLatestMirrorEntry(files, (n) => /^node-v\d+\.\d+\.\d+-x64\.msi$/.test(n), (n) => n.replace(/^node-v/, '').replace(/-x64\.msi$/, ''))
-  if (msi === null) return { ok: false, message: t('install.depMirrorFail', { err: 'mirror listing' }) }
-  const dest = join(tmpdir(), msi)
-  const dl = `https://npmmirror.com/mirrors/node/latest-v22.x/${msi}`
-  if (!(await downloadViaCurl(dl, dest))) {
-    return { ok: false, message: t('install.depMirrorFail', { err: 'download failed' }) }
-  }
-  try {
-    execFileSync('msiexec.exe', ['/i', dest, '/qn', '/norestart'], { timeout: 600000 })
-    return { ok: true, message: t('dep.node.installedMirror') }
-  } catch (err) {
-    return { ok: false, message: t('install.depMirrorFail', { err: err instanceof Error ? err.message : String(err) }) }
-  }
+export interface InstallDependencyOptions {
+  exec?: typeof execFile
+  onStep?: (step: string, percent?: number) => void
+  /** dep='node' 时的目标 DSH 版本（决定 Node 版本）；缺省 `DSH_ADAPTED_MAX_TESTED`。 */
+  dshVersion?: string
+  /** dep='node' 时的 Node 运行时注入（测试用）；缺省 `ensureNodeRuntime`。 */
+  ensureNode?: (opts: NodeRuntimeOptions) => Promise<EnsureNodeResult>
+  /** 便携 Node 安装根（缺省 `~/.dsh-obsidian/node`；测试/自定义用）。 */
+  nodeRootDir?: string
+  /** 强制重新下载便携 Node（显式「下载便携 Node」动作与 e2e 用）。 */
+  forceNodeDownload?: boolean
 }
 
 export async function installDependency(
   dep: keyof DepStatus,
-  opts: { exec?: typeof execFile; onStep?: (step: string, percent?: number) => void } = {},
-): Promise<{ ok: boolean; message: string }> {
+  opts: InstallDependencyOptions = {},
+): Promise<{ ok: boolean; message: string; node?: NodeRuntime }> {
   const exec = opts.exec ?? execFile
   const onStep = opts.onStep ?? (() => undefined)
+  // Node.js：统一走便携版（下载 → SHA256 校验 → 解压到 ~/.dsh-obsidian/node → 版本校验 → 可复用），
+  // 不再用 winget / brew / msiexec，更不再装 latest-v22.x（22.x 不满足 DSH 0.3.0 的 engines）。
+  // 本机已有满足范围的 Node 时直接复用（不重复下载、不需要管理员）。
+  if (dep === 'node') {
+    const ensure = opts.ensureNode ?? ((o: NodeRuntimeOptions) => ensureNodeRuntime(o))
+    const r = await ensure({
+      dshVersion: opts.dshVersion ?? DSH_ADAPTED_MAX_TESTED,
+      installRoot: opts.nodeRootDir,
+      forceDownload: opts.forceNodeDownload === true,
+      onStep,
+    })
+    if (r.ok && r.runtime !== undefined) {
+      // 真实模式（未注入 ensureNode）：立即把匹配 Node 前置到 process.env，让 checkDeps/服务拉起看到它
+      if (opts.ensureNode === undefined) applyNodeRuntimeToProcess(r.runtime)
+      return { ok: true, message: r.message, node: r.runtime }
+    }
+    return { ok: false, message: r.message, ...(r.runtime !== undefined ? { node: r.runtime } : {}) }
+  }
   // 仅真实 exec 时启用 PATH 刷新与用时进度（测试注入的 exec 保持原样）
   const env = opts.exec ? undefined : refreshedEnv()
   const ticked = (promise: Promise<RunResult>, pct: number): Promise<RunResult> =>
@@ -371,19 +426,6 @@ export async function installDependency(
       }
       return { ok: false, message: t('dep.git.fail', { err: r.err || t('err.unknown') }) }
     }
-    if (dep === 'node') {
-      const r = hasWinget
-        ? await ticked(run(exec, 'winget', ['install', '--id', 'OpenJS.NodeJS.LTS', '-e', '--accept-source-agreements', '--accept-package-agreements', '--silent'], 600_000, env), 16)
-        : { ok: false, err: t('dep.noWinget') }
-      if (r.ok) return { ok: true, message: t('dep.node.installed') }
-      // winget 失败/不可用 → npmmirror 镜像兜底（真实执行时下载安装包静默装）
-      if (!opts.exec) {
-        const m = await installNodeFromMirror(onStep)
-        if (m.ok) return m
-        return { ok: false, message: t('dep.node.fail', { err: r.err || m.message || t('err.unknown') }) }
-      }
-      return { ok: false, message: t('dep.node.fail', { err: r.err || t('err.unknown') }) }
-    }
     // pnpm：优先 winget（不依赖 node/npm，无 node 也能装）；winget 缺失/失败时退回 npm
     const w = hasWinget
       ? await ticked(run(exec, 'winget', ['install', '--id', 'pnpm.pnpm', '-e', '--accept-source-agreements', '--accept-package-agreements', '--silent'], 600_000, env), 24)
@@ -399,7 +441,7 @@ export async function installDependency(
 
   // macOS：brew 一键安装（需本机已装 brew；未装时错误信息会提示）
   if (process.platform === 'darwin') {
-    const formula = dep === 'git' ? 'git' : dep === 'node' ? 'node' : 'pnpm'
+    const formula = dep === 'git' ? 'git' : 'pnpm'
     const r = await ticked(run(exec, 'brew', ['install', formula], 600_000, env), 24)
     return r.ok
       ? { ok: true, message: t('dep.brew.installed', { dep }) }
@@ -408,14 +450,15 @@ export async function installDependency(
 
   // Linux（v2.9.8 新增，Ubuntu 26.04 优先）：
   // - pnpm 走 `npm install -g pnpm`（平台无关；Node 在则必成，不碰提权）；
-  // - git / node 需系统包管理器或 NodeSource，**不做静默 sudo**（无 tty 会直接挂），只给可执行命令。
+  // - git 需系统包管理器，**不做静默 sudo**（无 tty 会直接挂），只给可执行命令；
+  // - node 已在函数开头走便携版下载（tar.gz 解压到用户目录），不需要 sudo。
   if (process.platform === 'linux') {
     if (dep === 'pnpm') {
       const r = await ticked(run(exec, 'npm', ['install', '-g', 'pnpm'], 600_000, env), 24)
       if (r.ok) return { ok: true, message: t('dep.pnpm.installed') }
       return { ok: false, message: t('dep.linux.pnpmFail', { err: r.err.split('\n')[0] || t('err.unknown') }) }
     }
-    return { ok: false, message: t(dep === 'git' ? 'dep.linux.git' : 'dep.linux.node') }
+    return { ok: false, message: t('dep.linux.git') }
   }
 
   const hints: Record<keyof DepStatus, string> = {
@@ -428,15 +471,20 @@ export async function installDependency(
 
 /**
  * 一键安装 DeepSeek Harness 本体：
- * 1. 目标目录已是 DSH 仓库 → 复用，并补齐缺失依赖（git/node/pnpm）与全局 CLI（dsh）；
- * 2. 否则 git 浅克隆官方仓库到目标目录（含缺失依赖 git/node/pnpm 的一键安装）；
+ * 0. 先确保有满足目标 DSH `engines.node` 的 Node：复用便携/本机，缺失或版本不够则下载便携 Node（v3.2.0）；
+ * 1. 目标目录已是 DSH 仓库 → 复用，并补齐缺失依赖（git/pnpm）与全局 CLI（dsh）；
+ * 2. 否则 git 浅克隆官方仓库到目标目录（含缺失依赖 git/pnpm 的一键安装）；
  * 3. pnpm 可用时安装依赖（失败不阻塞，提示手动安装）；
  * 4. `pnpm run build` 构建仓库产物（DSH 官方要求，源码运行必需；失败返回失败并提示）；
- * 5. 全局安装 `@deepseek-ai/dsh` CLI（已有则跳过；失败不阻断，提示手动）；
- * 6. 校验为 DSH 仓库后返回目录。
+ * 5. 全局安装 `@deepseek-ai/dsh` CLI：默认装实测适配上界 `DSH_ADAPTED_MAX_TESTED`（已有可用版本则保留；
+ *    重装传 `forceCli` 强制对齐；失败不阻断，提示手动）；
+ * 6. 校验为 DSH 仓库后返回目录；结果带上 Node / CLI 实际版本证据。
  */
 
-/** 补齐缺失依赖（git / node / pnpm）。真实执行时一键安装；返回错误消息（空串=成功）。 */
+/**
+ * 补齐缺失依赖（git / pnpm）。Node 由 `ensureNodeRuntime` 在更早步骤单独处理（便携下载/复用，
+ * 不走 winget/brew）。真实执行时一键安装；返回错误消息（空串=成功）。
+ */
 async function ensureDeps(
   exec: typeof execFile,
   hasBin: (n: string) => boolean,
@@ -445,8 +493,8 @@ async function ensureDeps(
   opts: { exec?: typeof execFile },
 ): Promise<string> {
   if (opts.exec) return '' // 测试注入 exec 时不触碰系统依赖
-  const depPct: Record<string, number> = { git: 8, node: 16, pnpm: 24 }
-  for (const dep of ['git', 'node', 'pnpm'] as const) {
+  const depPct: Record<string, number> = { git: 25, pnpm: 28 }
+  for (const dep of ['git', 'pnpm'] as const) {
     if (!hasBin(dep)) {
       onStep(t('install.autoDep', { dep }), depPct[dep])
       const r = await installDependency(dep, { onStep })
@@ -460,59 +508,173 @@ async function ensureDeps(
 }
 
 /**
- * 一键安装/升级的 CLI 目标（v2.4.0 放开钉住）：
- * 直接安装 npm `latest`；若安装后版本缺失或落在已知不兼容区间（0.1.2–0.1.4），
- * 回退安装已实测适配的 DSH_MIN_SUPPORTED。判定见 updater.classifyDshTarget。
+ * 一键安装/重装/升级的 CLI 目标（v3.2.0）：
+ * - 默认（`adapted`）装 `DSH_ADAPTED_MAX_TESTED` —— 插件实测适配的上界版本（不是 npm 最新）；
+ * - 显式 `cliSpec` 可钉住任意 `@deepseek-ai/dsh@<semver>`（回退/指定版本用）；
+ * - `cliTarget: 'latest'` 才装 npm `@latest`（独立更新通道仍由 updater 负责，不经过这里）。
  */
+export const DSH_ADAPTED_SPEC = `@deepseek-ai/dsh@${DSH_ADAPTED_MAX_TESTED}`
 export const DSH_INSTALL_SPEC = '@deepseek-ai/dsh@latest'
 export const DSH_FALLBACK_SPEC = `@deepseek-ai/dsh@${DSH_MIN_SUPPORTED}`
 
+const PINNED_SPEC_RE = /^@deepseek-ai\/dsh@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)$/
+const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/
+
+export interface CliPlan {
+  mode: 'adapted' | 'latest' | 'pinned'
+  spec: string
+  /** 期望装到的确切版本；`latest` 模式为 null（装完再读）。 */
+  targetVersion: string | null
+  /** 目标 DSH 版本（Node engines 推导用；pinned 时=钉住版本）。 */
+  dshVersion: string
+}
+
 /**
- * 全局安装/升级 DSH CLI（npm 官方源失败切 npmmirror）。
- * - 未安装：安装 `@latest`（坏区间则回退适配版）；
- * - 已安装且不在已知不兼容区间：跳过（保留用户当前版本，不强制升级）；
- * - 已安装但落在已知不兼容区间：升级到 `@latest`。
- * @returns { ok, note }：ok=CLI 是否可用；note=追加提示文案（空串=无需安装/本已可用）。
+ * 解析 CLI 安装计划（纯函数，可单测）：
+ * 1. `cliSpec` 是合法 `@deepseek-ai/dsh@<semver>` → pinned（Node 需求跟随该版本）；
+ * 2. `cliTarget === 'latest'` → `@latest`；
+ * 3. 否则 → adapted：装 `@deepseek-ai/dsh@<dshVersion>`，缺省 `DSH_ADAPTED_MAX_TESTED`。
  */
-async function ensureCli(
-  exec: typeof execFile,
-  hasBin: (n: string) => boolean,
-  env: Record<string, string | undefined> | undefined,
-  onStep: (step: string, percent?: number) => void,
-  opts: { exec?: typeof execFile; cliSpec?: string },
-): Promise<{ ok: boolean; note: string }> {
-  const present = hasBin('dsh')
+export function resolveCliPlan(opts: CliInstallOptions = {}): CliPlan {
+  const rawVersion = String(opts.dshVersion ?? '').trim()
+  const dshVersion = SEMVER_RE.test(rawVersion) ? rawVersion : DSH_ADAPTED_MAX_TESTED
+  const pinned = String(opts.cliSpec ?? '').trim()
+  const pinnedMatch = PINNED_SPEC_RE.exec(pinned)
+  if (pinnedMatch !== null) {
+    const target = pinnedMatch[1] ?? dshVersion
+    return { mode: 'pinned', spec: `@deepseek-ai/dsh@${target}`, targetVersion: target, dshVersion: target }
+  }
+  if (opts.cliTarget === 'latest') {
+    return { mode: 'latest', spec: DSH_INSTALL_SPEC, targetVersion: null, dshVersion }
+  }
+  return { mode: 'adapted', spec: `@deepseek-ai/dsh@${dshVersion}`, targetVersion: dshVersion, dshVersion }
+}
+
+/** 读 `dsh --version`（用传入 env，确保用匹配 Node/便携前缀里的 dsh；失败返回空串）。 */
+async function probeCliVersion(exec: typeof execFile, env: Record<string, string | undefined>): Promise<string> {
+  const r = await run(exec, 'dsh', ['--version'], 15_000, env)
+  return r.ok ? (r.out.split(/\r?\n/)[0] ?? '').trim() : ''
+}
+
+/** 便携 Node 的 bin 目录里是否直接有 dsh（POSIX 便携前缀的全局 CLI 落在这里；Windows 全局前缀在 %APPDATA%\npm）。 */
+function cliInRuntimeBin(runtime: NodeRuntime | undefined): boolean {
+  if (runtime === undefined || runtime.binDir === '') return false
+  return existsSync(join(runtime.binDir, process.platform === 'win32' ? 'dsh.cmd' : 'dsh'))
+}
+
+interface EnsureCliContext {
+  exec: typeof execFile
+  hasBin: (n: string) => boolean
+  env: Record<string, string | undefined>
+  onStep: (step: string, percent?: number) => void
+  plan: CliPlan
+  force: boolean
+  runtime?: NodeRuntime
+  /** 测试注入 exec（保留「不走 runWithTicker」的原行为）。 */
+  injectedExec: boolean
+}
+
+interface EnsureCliResult {
+  ok: boolean
+  note: string
+  version: string
+  skipped: boolean
+}
+
+/**
+ * 确保全局 CLI dsh 可用并落到目标版本（npm 默认源失败切 npmmirror）：
+ * - adapted / pinned：未装→装目标；已装=目标→跳过；已装落在已知不兼容区间→升级到目标；
+ *   已装其它可用版本→保留（一键安装不擅自升降级）；`forceCli`（重装）→ 不等同目标就装目标；
+ * - latest：未装→装 `@latest`；已装非不兼容→保留；已知不兼容→升级到 `@latest`；坏版本回退 `DSH_FALLBACK_SPEC`。
+ * 安装后回读版本核对：pinned/adapted 必须精确等于目标，不等即失败（不谎报成功）。
+ */
+async function ensureCli(ctx: EnsureCliContext): Promise<EnsureCliResult> {
+  const { exec, hasBin, env, onStep, plan, force, runtime, injectedExec } = ctx
+  const present = hasBin('dsh') || cliInRuntimeBin(runtime)
+  let current = ''
   if (present) {
-    const current = await getCliDshVersion(exec)
-    if (current === '' || !isKnownIncompatibleDsh(current)) return { ok: true, note: '' }
-    onStep(t('install.cliUpgrading', { v: current }), 92)
+    current = await probeCliVersion(exec, env)
+    if (plan.mode === 'latest') {
+      if (!force && (current === '' || !isKnownIncompatibleDsh(current))) {
+        return { ok: true, note: '', version: current, skipped: true }
+      }
+    } else {
+      const target = plan.targetVersion ?? ''
+      if (target !== '' && current === target) {
+        return { ok: true, note: '', version: current, skipped: true }
+      }
+      if (!force) {
+        // 一键安装：用户已有可用版本（非已知不兼容）→ 保留；版本读不到 → 保守跳过
+        if (current === '') return { ok: true, note: '', version: '', skipped: true }
+        if (!isKnownIncompatibleDsh(current)) return { ok: true, note: '', version: current, skipped: true }
+      }
+    }
+  }
+  // 到这里：需要安装 / 升级 / 强制对齐目标
+  const targetShown = plan.targetVersion ?? plan.spec
+  if (present && current !== '') {
+    if (plan.mode === 'latest') {
+      onStep(t('install.cliUpgrading', { v: current }), 92)
+    } else if (force) {
+      onStep(
+        tr('install.cliPinningFrom', '正在安装实测适配版本 DSH {target}（当前 {v}）…', { target: targetShown, v: current }),
+        92,
+      )
+    } else {
+      onStep(
+        tr('install.cliUpgradingAdapted', '检测到已知不兼容的 DSH {v}，正在升级到实测适配版本 {target}…', {
+          v: current,
+          target: targetShown,
+        }),
+        92,
+      )
+    }
   } else {
     onStep(t('install.cliInstalling'), 92)
   }
+
   const install = (spec: string, extra: string[] = []): Promise<RunResult> =>
     run(exec, 'npm', ['install', '-g', spec, '--no-fund', '--no-audit', ...NPM_INSTALL_FETCH_FLAGS, ...extra], INSTALL_TIMEOUT_MS, env)
   const tick = (p: Promise<RunResult>, pct: number): Promise<RunResult> =>
-    opts.exec ? p : runWithTicker(p, onStep, t('install.cliInstalling'), pct)
+    injectedExec
+      ? p
+      : runWithTicker(
+          p,
+          onStep,
+          plan.mode === 'latest'
+            ? t('install.cliInstalling')
+            : tr('install.cliPinning', '正在安装实测适配版本 DSH {target}…', { target: targetShown }),
+          pct,
+        )
 
-  // v2.9.8：重装流程传入钉住的版本（避免把用户刚升上去的版本装回 latest）
-  const pinned = (opts.cliSpec ?? '').trim()
-  const primarySpec = /^@deepseek-ai\/dsh@\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/.test(pinned) ? pinned : DSH_INSTALL_SPEC
-  let cli = await tick(install(primarySpec), 94)
-  if (!cli.ok) cli = await install(primarySpec, ['--registry', 'https://registry.npmmirror.com'])
-  let version = cli.ok ? await getCliDshVersion(exec) : ''
-  // 目标不可判定或落在已知不兼容区间 → 回退安装已适配版本
-  if (cli.ok && (version === '' || isKnownIncompatibleDsh(version))) {
+  let cli = await tick(install(plan.spec), 94)
+  if (!cli.ok) cli = await install(plan.spec, ['--registry', 'https://registry.npmmirror.com'])
+  let version = cli.ok ? await probeCliVersion(exec, env) : ''
+
+  // 仅 latest 通道保留旧兜底：目标不可判定/落在已知不兼容区间 → 回退 DSH_MIN_SUPPORTED
+  if (plan.mode === 'latest' && cli.ok && (version === '' || isKnownIncompatibleDsh(version))) {
     const fallback = await tick(install(DSH_FALLBACK_SPEC), 96)
     if (fallback.ok) {
       cli = fallback
-      version = await getCliDshVersion(exec)
+      version = await probeCliVersion(exec, env)
     }
   }
-  const ok = cli.ok && version !== '' && !isKnownIncompatibleDsh(version)
-  const shown = version === '' ? DSH_MIN_SUPPORTED : version
-  return ok
-    ? { ok: true, note: t('install.cliDone', { v: shown }) }
-    : { ok: false, note: t('install.cliFail', { v: shown, err: cli.err.split('\n')[0] || t('err.failed') }) }
+
+  let ok = false
+  let err = ''
+  if (plan.mode === 'latest') {
+    ok = cli.ok && version !== '' && !isKnownIncompatibleDsh(version)
+    if (!ok) err = cli.err.split('\n')[0] || t('err.failed')
+  } else if (cli.ok && version !== (plan.targetVersion ?? '')) {
+    // npm 成功但版本不符：可能装到了别的版本/半装，按失败上报（不谎报成功）
+    err = t('up.cliVersionMismatch', { want: plan.targetVersion ?? '', got: version === '' ? '?' : version })
+  } else {
+    ok = cli.ok && version === (plan.targetVersion ?? '') && !isKnownIncompatibleDsh(version)
+    if (!ok) err = cli.err.split('\n')[0] || t('err.failed')
+  }
+  const shown = plan.targetVersion ?? (version !== '' ? version : DSH_MIN_SUPPORTED)
+  const note = ok ? t('install.cliDone', { v: version }) : t('install.cliFail', { v: shown, err })
+  return { ok, note, version, skipped: false }
 }
 
 /**
@@ -533,42 +695,81 @@ export async function installDsh(
   const hasBin = opts.hasBin ?? defaultHasBin
   const cloneUrl = opts.cloneUrl ?? DEFAULT_DSH_REPO_URL
   const onStep = opts.onStep ?? (() => undefined)
-  // 仅真实 exec 时启用 PATH 刷新（测试注入的 exec 保持原样）
-  const env = opts.exec ? undefined : refreshedEnv()
   if (!targetDir) {
     return { ok: false, message: t('install.dirEmpty') }
   }
+  const plan = resolveCliPlan(opts)
+  const targetDshVersion = plan.targetVersion ?? plan.dshVersion
+  const planEvidence = { targetDshVersion, cliSpec: plan.spec }
 
-  // 已存在且是 DSH 仓库：复用；仍补齐缺失依赖与全局 CLI（用户已有 DSH 但缺工具时自动配齐）
-  if (existsSync(targetDir) && isDshRepo(targetDir)) {
-    const depErr = await ensureDeps(exec, hasBin, env, onStep, opts)
-    if (depErr) {
-      return { ok: false, message: depErr, dir: targetDir }
+  // 目录门禁先于 Node 下载：已存在但不是 DSH 仓库且不可清理 → 直接拒绝，不白下 Node
+  const existed = existsSync(targetDir)
+  const reuseRepo = existed && isDshRepo(targetDir)
+  if (existed && !reuseRepo && !isRescuableDir(targetDir)) {
+    return { ok: false, message: t('install.notDsh', { dir: targetDir }), ...planEvidence }
+  }
+
+  // 0) Node 运行时：目标 DSH 的 engines.node 必须被满足；本机不满足 → 下载匹配的便携 Node
+  //    （不需管理员、校验 SHA256、解压到用户目录、校验版本）。先于克隆/构建/CLI 安装；
+  //    失败即中止，绝不静默拿不满足 range 的 Node 继续。
+  const ensure = opts.ensureNode ?? ((o: NodeRuntimeOptions) => ensureNodeRuntime(o))
+  const nodeRes = await ensure({
+    dshVersion: targetDshVersion,
+    engines: opts.nodeEngines,
+    installRoot: opts.nodeRootDir,
+    onStep,
+  })
+  if (!nodeRes.ok || nodeRes.runtime === undefined) {
+    return {
+      ok: false,
+      message: nodeRes.message,
+      ...(reuseRepo ? { dir: targetDir } : {}),
+      ...planEvidence,
     }
-    const cli = await ensureCli(exec, hasBin, env, onStep, opts)
+  }
+  const runtime = nodeRes.runtime
+  // 真实模式：把匹配 Node 写回 process.env（服务拉起 / dsh --version / uninstallGlobalCli 都立即用对 Node）
+  if (opts.exec === undefined && opts.ensureNode === undefined) {
+    applyNodeRuntimeToProcess(runtime)
+  }
+  // 子进程环境：PATH 前置匹配 Node 的 bin 目录（npm/dsh/node 整条链都用它）；测试注入 exec 时也传入便于断言
+  const baseEnv: Record<string, string | undefined> = opts.exec !== undefined ? { ...process.env } : refreshedEnv()
+  const env = applyNodeRuntimeEnv(baseEnv, runtime)
+  const nodeNote = nodeRuntimeNote(runtime)
+
+  // 已有 DSH 仓库：复用；仍补齐缺失依赖（git/pnpm）与全局 CLI（用户已有 DSH 但缺工具时自动配齐）
+  if (reuseRepo) {
+    const depErr = await ensureDeps(exec, hasBin, env, onStep, opts)
+    if (depErr !== '') {
+      return { ok: false, message: depErr, dir: targetDir, node: runtime, ...planEvidence }
+    }
+    const cli = await ensureCli({
+      exec,
+      hasBin,
+      env,
+      onStep,
+      plan,
+      force: opts.forceCli === true,
+      runtime,
+      injectedExec: opts.exec !== undefined,
+    })
     return {
       ok: true,
-      message: t('install.found', { dir: targetDir }) + (cli.note ? ' ' + cli.note : ''),
+      message: t('install.found', { dir: targetDir }) + cli.note + nodeNote,
       dir: targetDir,
       cliOk: cli.ok,
+      cliVersion: cli.version,
+      node: runtime,
+      ...planEvidence,
     }
   }
-  // 已存在但不是 DSH 仓库：仅当为「空目录/仅含 .git 的残缺克隆」时才清理重装，否则拒绝覆盖
-  if (existsSync(targetDir)) {
-    if (isRescuableDir(targetDir)) {
-      rmSync(targetDir, { recursive: true, force: true })
-    } else {
-      return {
-        ok: false,
-        message: t('install.notDsh', { dir: targetDir }),
-      }
-    }
-  }
+  // 空目录/仅 .git 的残缺克隆：清理后重装
+  if (existed) rmSync(targetDir, { recursive: true, force: true })
 
-  // 真实执行时：一键补齐缺失依赖（git / node / pnpm），无需用户单独安装；长步骤带用时进度
+  // 真实执行时：补齐缺失依赖（git / pnpm；Node 已在上面配好，便携版不走 winget），长步骤带用时进度
   const depErr = await ensureDeps(exec, hasBin, env, onStep, opts)
-  if (depErr) {
-    return { ok: false, message: depErr }
+  if (depErr !== '') {
+    return { ok: false, message: depErr, node: runtime, ...planEvidence }
   }
 
   // 克隆：官方直连优先，失败自动切 gh-proxy.com 镜像重试一次（本机实测官方源在部分网络下连不通）
@@ -609,6 +810,8 @@ export async function installDsh(
     return {
       ok: false,
       message: t('install.cloneFailed', { err: lastErr }),
+      node: runtime,
+      ...planEvidence,
     }
   }
 
@@ -650,21 +853,36 @@ export async function installDsh(
       return {
         ok: false,
         message: t('install.buildFail', { err: build.err.split('\n')[0] || t('err.failed'), dir: targetDir }),
+        dir: targetDir,
+        node: runtime,
+        ...planEvidence,
       }
     }
   }
 
   // 全局 CLI（配齐依赖的最后一块）：装完用户即可用 `dsh web --port {port}` 直接启动；
-  // 失败不阻断安装（仓库形态仍可用），仅追加提示。
-  const cli = await ensureCli(exec, hasBin, env, onStep, opts)
+  // 默认装实测适配上界版（DSH_ADAPTED_MAX_TESTED）；失败不阻断安装（仓库形态仍可用），仅追加提示。
+  const cli = await ensureCli({
+    exec,
+    hasBin,
+    env,
+    onStep,
+    plan,
+    force: opts.forceCli === true,
+    runtime,
+    injectedExec: opts.exec !== undefined,
+  })
   depsNote += cli.note
 
   onStep(t('install.done'), 100)
   return {
     ok: true,
-    message: t('install.message', { dir: targetDir, note: depsNote }),
+    message: t('install.message', { dir: targetDir, note: depsNote + nodeNote }),
     dir: targetDir,
     cliOk: cli.ok,
+    cliVersion: cli.version,
+    node: runtime,
+    ...planEvidence,
   }
 }
 

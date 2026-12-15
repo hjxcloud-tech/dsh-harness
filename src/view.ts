@@ -5,7 +5,8 @@ import { checkDeps, installDependency } from './installer'
 import { InstallProgressModal } from './install-progress-modal'
 import { getLocale, t } from './i18n'
 import { diagBeat, diagDirCandidates, diagLog } from './diag'
-import { adaptedRangeLabel, fallbackTargetFor } from './compat'
+import { adaptedRangeLabel, fallbackTargetFor, judgeDshCompat } from './compat'
+import { probeEmbedAdmission, type EmbedAdmission } from './service-manager'
 
 export const DSH_VIEW_TYPE = 'dsh-harness-view'
 
@@ -171,6 +172,8 @@ export class DshView extends ItemView {
   // 新版 obsidian.d.ts（1.13.1）中 View.onClose 为 Promise<void>，须保持返回类型兼容
   onClose(): Promise<void> {
     this.stopMonitor()
+    // v3.2.0：面板关闭后不再向 DSH 提供当前笔记关联（下一次打开会重新写入）
+    this.plugin.clearActiveFileContext()
     if (this.onVisibilityChange !== null) {
       document.removeEventListener('visibilitychange', this.onVisibilityChange)
       this.onVisibilityChange = null
@@ -205,6 +208,12 @@ export class DshView extends ItemView {
     const id = window.setTimeout(() => {
       this.readyTimers = this.readyTimers.filter((t) => t !== id)
       if (!this.frame) return
+      // v3.2.0：桥接关闭时不等待桥接握手（页面里没有注入脚本，等下去只会误盖「不可用」卡）。
+      if (!this.plugin.getBridgeStatus().enabled) {
+        this.removeBlockedHint()
+        this.removeWaitBanner()
+        return
+      }
       if (this.plugin.getBridgeStatus().ready) {
         this.removeBlockedHint()
         this.removeWaitBanner()
@@ -346,12 +355,23 @@ export class DshView extends ItemView {
    * Fetch API 导致内嵌 401），用户可在这一页一键装回本插件**已实测适配**的版本，不必自己去终端 `npm i -g`。
    * 目标是 `compat.fallbackTargetFor()` 算出的已测版本：高于上界→上界；已在区间内→严格更低的最高已测版本
    * （真正的回退）。这是用户主动发起的操作，确认后执行（环境类判定本身仍然不弹窗）。
+   *
+   * 2026-12-14：加可选 `reason`。首屏准入预检（`probeAdmission`）探到 403 时，问题根本不在认证，
+   * 旧文案「浏览器会话认证未生效」会把用户引去换 token/改端口——所以 403 与 401 各用一套标题与说明，
+   * 并在「DSH 高于实测上界」时补一句版本关系（回退目标就是那个上界）。
    */
-  private async renderBlockedHint(): Promise<void> {
+  private async renderBlockedHint(reason?: 'fence' | 'auth'): Promise<void> {
     if (this.blockedCard !== null || !this.contentEl.isConnected) return
     const card = this.contentEl.createDiv({ cls: 'dsh-blocked-card' })
-    card.createEl('h3', { text: t('view.blocked.title') })
-    card.createEl('p', { text: t('view.blocked.desc') })
+    // 文案一律用字面量 t('…')：i18n 单测会反向扫描 src 里所有字面量引用，拼变量就漏检
+    const title = reason === 'fence'
+      ? t('view.blocked.fenceTitle')
+      : reason === 'auth' ? t('view.blocked.authTitle') : t('view.blocked.title')
+    const desc = reason === 'fence'
+      ? t('view.blocked.fenceDesc')
+      : reason === 'auth' ? t('view.blocked.authDesc') : t('view.blocked.desc')
+    card.createEl('h3', { text: title })
+    card.createEl('p', { text: desc })
     const range = adaptedRangeLabel()
     let current = ''
     try {
@@ -366,9 +386,14 @@ export class DshView extends ItemView {
       card.remove()
       return
     }
+    const shownCurrent = current === '' ? t('up.unknown') : current
+    // 高于实测上界时先点明版本关系：403 fence 的成因就在这里，只说「回退」用户不知道为什么要退
+    if (reason === 'fence' && judgeDshCompat(current) === 'untested-newer') {
+      card.createEl('p', { cls: 'dsh-detail', text: t('view.blocked.newerHint', { cur: shownCurrent, range, v: target }) })
+    }
     card.createEl('p', {
       cls: 'dsh-detail',
-      text: t('view.blocked.fallbackHint', { cur: current === '' ? t('up.unknown') : current, v: target, range }),
+      text: t('view.blocked.fallbackHint', { cur: shownCurrent, v: target, range }),
     })
     const actions = card.createDiv({ cls: 'dsh-blocked-actions' })
     const browser = actions.createEl('button', { cls: 'mod-cta', text: t('view.blocked.openBrowser') })
@@ -432,7 +457,19 @@ export class DshView extends ItemView {
     this.autoReloads = 0
     this.frame = null
     this.contentEl.empty()
+    // 清空后旧卡片的 DOM 已不存在，引用必须一并复位：否则下一轮「已有一张卡」的守卫
+    // （renderBlockedHint / renderWaitBanner 开头那句）会把新卡直接挡掉——首屏准入预检
+    // 连刷两轮时表现为一直转圈、再也出不来卡片（2026-12-14）。
+    this.blockedCard = null
+    this.waitCard = null
     this.renderLoading()
+    // 用户显式结束 DSH 后保持停止：不探测/不自动拉起，直接显示「已手动结束」视图
+    // （点「唤醒干活」→ main.resumeDshService 清除标记后才按 autoStart 重新启动）。
+    if (this.plugin.isDshSuspended()) {
+      if (!this.plugin.isDshInstalled()) this.renderInstallPrompt()
+      else this.renderAsleep('', true)
+      return
+    }
     const state = await this.plugin.service.ensureOnline()
     if (state.kind === 'online') {
       // v2.4.0：在线 ≠ 面板可嵌入。0.1.2+ 需要启动认证链接（token）才能内嵌——
@@ -458,6 +495,15 @@ export class DshView extends ItemView {
       }
       // v2.4.4：容器还是 0×0 时渲染会让 SPA 在 0 视口里启动（DOM 有内容但不绘制 → 白屏，日志实测 size=0x0）
       await this.waitForSize()
+      // 首屏准入预检（2026-12-14）：渲染前先用与 iframe 完全相同的跨站请求头问一次服务端。
+      // 拿到 403（准入层 fence）或 401 就**不渲染 iframe**，直接盖引导卡——否则用户看到的是一张
+      // 403/401 白页，要等 READY_BUDGET_MS（120 秒）超时才出现出口。'ok'/'unknown' 一律照常渲染：
+      // 探测失败不能阻断正常启动。
+      const admission = await this.probeAdmission()
+      if (admission === 'fence' || admission === 'auth') {
+        await this.renderBlockedHint(admission)
+        return
+      }
       this.renderFrame()
       return
     }
@@ -499,6 +545,42 @@ export class DshView extends ItemView {
       if (this.contentEl.clientWidth >= 2 && this.contentEl.clientHeight >= 2) return
       await new Promise((resolve) => window.setTimeout(resolve, 150))
     }
+  }
+
+  /**
+   * 首屏准入预检（2026-12-14）：用与 iframe 相同的跨站请求头，先向服务端要一次准入答案。
+   *
+   * launchUrl 优先取 `resolveLaunchUrl()`（当前日志/留档里仍被服务接受的那个 token 链接），取不到再退
+   * `dshEmbedFrameUrl()`（iframe 真正要打开的地址，已带 ob=1），两者都拿不到才用 null（请求 `/`）。
+   * 无论结果如何都记一行诊断——面板白屏类问题事后只能靠日志复盘「到底是 fence、auth，还是根本没探成」。
+   */
+  private async probeAdmission(): Promise<EmbedAdmission> {
+    let launchUrl: string | null = null
+    try {
+      const resolved = await this.plugin.service.resolveLaunchUrl()
+      if (resolved !== '') launchUrl = resolved
+    } catch {
+      launchUrl = null
+    }
+    if (launchUrl === null) {
+      try {
+        const frameUrl = this.plugin.dshEmbedFrameUrl()
+        if (frameUrl !== '') launchUrl = frameUrl
+      } catch {
+        launchUrl = null
+      }
+    }
+    const admission = await probeEmbedAdmission(this.plugin.service.endpoint, launchUrl)
+    // 版本与适配等级跟判定同批落日志：DSH 高于实测上界（untested-newer）正是 403 fence 最常见的成因
+    let version = '?'
+    try {
+      const info = await this.plugin.getDshVersionInfo()
+      if (info.version !== '' && info.version !== t('up.unknown')) version = info.version
+    } catch {
+      version = '?'
+    }
+    diagLog(this.diagDirs(), `preflight admission=${admission} version=${version} level=${judgeDshCompat(version)}`)
+    return admission
   }
 
   private renderLoading(): void {
@@ -553,7 +635,11 @@ export class DshView extends ItemView {
     // token 变化立即换链接，等待期用顶部横幅代替白屏
     this.autoReloads = 0
     this.readyDeadline = Date.now() + READY_BUDGET_MS
-    this.scheduleReadyCheck(6000)
+    if (this.plugin.getBridgeStatus().enabled) this.scheduleReadyCheck(6000)
+    else {
+      this.removeBlockedHint()
+      this.removeWaitBanner()
+    }
     // v2.4.4：白屏自动恢复。判据=注入脚本上报的"界面正文长度"（见 notifyUiState），
     // 只在真的空白时重刷；v2.8.4 起**不再有**"打开 8 秒后无条件重刷一次"的兜底（理由见文件顶部注释）。
     this.uiBlankSince = 0
@@ -567,11 +653,13 @@ export class DshView extends ItemView {
     }
     // v2.4.4：旧注入脚本自检——桥接已握手但一直没上报"界面状态" ⇒ 服务进程里仍是旧脚本
     //（新脚本要重启 DSH 服务才会被加载），此时白屏自动恢复没有探测能力，必须明确告知用户。
-    window.setTimeout(() => {
-      if (this.frame !== frame || this.uiStateSeen) return
-      if (!this.plugin.getBridgeStatus().ready) return
-      new Notice(t('notice.bridgeScriptStale'), 12000)
-    }, 10000)
+    if (this.plugin.getBridgeStatus().enabled) {
+      window.setTimeout(() => {
+        if (this.frame !== frame || this.uiStateSeen) return
+        if (!this.plugin.getBridgeStatus().ready) return
+        new Notice(t('notice.bridgeScriptStale'), 12000)
+      }, 10000)
+    }
   }
 
   /**
@@ -666,8 +754,8 @@ export class DshView extends ItemView {
     }
   }
 
-  /** DSH 睡着了（等待重连）界面：插件名 + 状态说明 + 小提示 + 四按钮（唤醒干活 / AED / 问问AI / 更多设置）。 */
-  private renderAsleep(message: string): void {
+  /** DSH 睡着了（等待重连/已手动结束）界面：插件名 + 状态说明 + 小提示 + 三按钮（唤醒干活 / 问问AI / 更多设置）。 */
+  private renderAsleep(message: string, suspended = false): void {
     this.contentEl.empty()
     this.contentEl.addClass('dsh-view')
     // 注意：Obsidian 的 removeClass/addClass 返回 void，不能链式调用（曾因此抛 TypeError 导致本视图空白）
@@ -681,17 +769,18 @@ export class DshView extends ItemView {
     // 状态指示点：accent 呼吸（服务离线，等待唤醒）
     main.createDiv({ cls: 'dsh-asleep-dot' })
     main.createEl('h2', { cls: 'dsh-asleep-name', text: t('view.asleep.name') })
-    main.createEl('p', { cls: 'dsh-asleep-status', text: t('view.asleep.status') })
+    main.createEl('p', { cls: 'dsh-asleep-status', text: t(suspended ? 'view.asleep.suspended' : 'view.asleep.status') })
+    if (message !== '' && !suspended) {
+      main.createEl('p', { cls: 'dsh-asleep-reason', text: t('view.asleep.reason', { msg: humanize(message) }) })
+    }
 
     // 主操作：唤醒干活（拉长占一行）
     const primary = main.createDiv({ cls: 'dsh-actions dsh-asleep-primary' })
     const wake = primary.createEl('button', { cls: 'dsh-cta', text: t('view.asleep.wake') })
-    wake.addEventListener('click', () => void this.refresh())
+    wake.addEventListener('click', () => void this.plugin.resumeDshService())
 
-    // 次要操作：AED / 问问AI / 更多设置
+    // 次要操作：问问AI / 更多设置
     const secondary = main.createDiv({ cls: 'dsh-actions dsh-asleep-secondary' })
-    const aed = secondary.createEl('button', { text: t('view.asleep.aed') })
-    aed.addEventListener('click', () => void this.runAed(buttonBox))
     const askAi = secondary.createEl('button', { text: t('view.asleep.askAi') })
     askAi.addEventListener('click', () => void this.askAiAboutError(message, ''))
     const more = secondary.createEl('button', { text: t('view.asleep.more') })
@@ -703,52 +792,8 @@ export class DshView extends ItemView {
       settingApi.openTabById('dsh-harness')
     })
 
-    // AED 确认 + 进度区（初始隐藏）
-    const buttonBox = main.createDiv({ cls: 'dsh-asleep-aedbox' })
-
     // 小提示（放最下，贴底）
     box.createEl('p', { cls: 'dsh-detail dsh-asleep-hint', text: t('view.asleep.hint') })
-  }
-
-  /** AED for DSH：确认后执行抢救流水线，显示进度。 */
-  private runAed(container: HTMLElement): void {
-    // 清空旧确认/进度，重建
-    container.empty()
-    const box = container.createDiv({ cls: 'dsh-asleep-aed' })
-    // 文案按 \n 拆成多段显示（textContent 会把换行折叠成空格）
-    for (const line of t('view.asleep.aedConfirm').split('\n')) {
-      box.createEl('p', { cls: 'dsh-detail', text: line })
-    }
-
-    const actions = box.createDiv({ cls: 'dsh-actions' })
-    const cancel = actions.createEl('button', { text: t('view.asleep.aedCancel') })
-    // 取消需整体移除容器（含边框/背景），否则会残留一个空文本框
-    cancel.addEventListener('click', () => box.remove())
-    const confirm = actions.createEl('button', { cls: 'dsh-cta', text: t('view.asleep.aedConfirmBtn') })
-    confirm.addEventListener('click', () => {
-      // 进度条
-      box.empty()
-      const progress = box.createDiv({ cls: 'dsh-progress' })
-      const bar = progress.createDiv({ cls: 'dsh-progress-bar' })
-      const progressText = progress.createDiv({ cls: 'dsh-progress-text' })
-      const setProgress = (step: string, percent?: number): void => {
-        progress.show()
-        bar.style.width = `${Math.max(0, Math.min(100, percent ?? 0))}%`
-        progressText.textContent = step
-      }
-      progress.hide()
-      setProgress(t('aed.running'), 0)
-
-      const home = this.plugin.aedHomeDir()
-      void this.plugin.runAedRecovery(home, setProgress).then((result) => {
-        progressText.textContent = result.message
-        if (result.ok) {
-          new Notice(result.message, 8000)
-        } else {
-          new Notice(result.message, 12000)
-        }
-      })
-    })
   }
   private async askAiAboutError(message: string, cmdText: string): Promise<void> {
     const diag =
@@ -776,7 +821,7 @@ export class DshView extends ItemView {
       btn.removeAttribute('disabled')
       if (ok) {
         modal.done()
-        window.setTimeout(() => modal.close(), 1500)
+        window.setTimeout(() => modal.close(), 3000)
         btn.textContent = t('view.install.starting')
         void this.refresh()
       } else {

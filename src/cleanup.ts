@@ -8,7 +8,7 @@ import { t } from './i18n'
 import { resolveExec } from './win-exec'
 
 /**
- * DSH 数据备份 / 卸载重装（v2.2.0 起；v2.9.8 改为「全量单一备份」）。
+ * DSH 数据备份 / 卸载重装（v2.2.0 起；v2.9.8 改为「全量单一备份」；v3.2.0 增加「手动持久备份」）。
  *
  * 数据布局（~/.dsh）：
  * - 备份 + 保留：sessions/（聊天记录）、attachments/（附件）、skills/（注册技能）、
@@ -20,6 +20,8 @@ import { resolveExec } from './win-exec'
  *
  * 两条硬约束（2026-11-16 真机事故：更新后插件全丢、聊天记录看似消失）：
  * 1. **只保留最新一份备份**：每次备份成功后轮换掉同目录下的旧备份（只删本插件写的、命名匹配的目录）；
+ *    v3.2.0 起例外：**手动备份（`<home>-backup-manual-<时间戳>`，manifest 带 `kind:'manual'` /
+ *    `protected:true`）永不参与轮换、永不被自动覆盖**——用户点「一键备份」得到的存档必须一直在；
  * 2. **符号链接不能靠 fs.cp**：Windows junction 在 fs.cp 下会 EPERM（实测），故自己走树、
  *    把链接记进 manifest.json 的 links，恢复时按原 target 重建（失败只记录，不中断）。
  */
@@ -35,6 +37,7 @@ export const CLEANUP_KEEP_ITEMS = [
   '.credentials.yaml', // API 凭据
   'settings.yaml', // 模型/Provider 设置
   '.env', // 环境变量（代理、作者名等）
+  '.anonymous-user-id', // 匿名用户标识（存在才备份）
 ] as const
 
 /** 删除（卸载）的 ~/.dsh 顶层目录白名单（崩溃源/可再生成）。 */
@@ -58,7 +61,11 @@ export interface CleanupBackupLink {
 export interface CleanupBackupManifest {
   /** 本插件写的备份标记；旧版备份没有 tool/kind（仍按 dshHome 识别为自家备份）。 */
   tool?: 'dsh-harness'
-  kind?: 'full' | 'pre-upgrade'
+  kind?: CleanupBackupKind
+  /** 手动备份受保护标记：自动轮换永不删除 protected/manual 备份（v3.2.0）。 */
+  protected?: boolean
+  /** 创建时间 ISO 字符串（v3.2.0 起写入；与 timestamp 相同，保留旧字段兼容）。 */
+  createdAt?: string
   timestamp: string
   dshHome: string
   items: Array<{ name: string; kind: 'dir' | 'file'; files: number; bytes: number }>
@@ -66,6 +73,9 @@ export interface CleanupBackupManifest {
   totalBytes: number
   links?: CleanupBackupLink[]
 }
+
+/** 备份类型：full＝卸载重装前；pre-upgrade＝升级前（自动轮换）；manual＝用户手动持久备份（不轮换）。 */
+export type CleanupBackupKind = 'full' | 'pre-upgrade' | 'manual'
 
 export interface BackupResult {
   backupDir: string
@@ -76,6 +86,36 @@ export interface BackupResult {
   pruned: string[]
   /** 记录在 manifest 里的符号链接数。 */
   links: number
+  kind: CleanupBackupKind
+  /** 是否受保护（手动备份恒为 true；自动备份为 false）。 */
+  protected: boolean
+  /** 创建时间 ISO（与 manifest.createdAt 相同）。 */
+  createdAt: string
+}
+
+/** 手动持久备份选项。 */
+export interface ManualBackupOptions {
+  /** 指定备份目录；若已存在，自动追加 `-2`/`-3`… 保证不覆盖任何已有备份。 */
+  backupDir?: string
+  now?: Date
+  /**
+   * 复制前回调（例如由调用方先停掉 DSH 服务，拿一份一致快照）。
+   * 本函数不负责重启服务；复制期间 DSH 仍在写会话时，快照可能包含写到一半的文件（修复流程会再预检）。
+   */
+  beforeBackup?: () => Promise<void> | void
+}
+
+/** 备份目录元信息（`listDshBackups` 用；供「从最近备份恢复」与 UI 展示）。 */
+export interface BackupDirInfo {
+  dir: string
+  name: string
+  kind: CleanupBackupKind | 'legacy'
+  protected: boolean
+  /** 可排序的时间（manifest.createdAt / timestamp / 旧版目录名时间戳）。 */
+  createdAt: string
+  manifest: CleanupBackupManifest | null
+  /** manifest 可读（旧版 sessions-only 备份为 false，不能用于配置恢复）。 */
+  valid: boolean
 }
 
 export interface RestoreResult {
@@ -120,6 +160,15 @@ function hasBin(name: string): boolean {
 /** 默认备份目录：DSH home 旁 `~/.dsh-backup-<yyyyMMdd-HHmmss>/`（不进 vault、同盘）。 */
 export function defaultCleanupBackupDir(home: string): string {
   return join(dirname(home), `${basename(home)}-backup-${backupTimestamp()}`)
+}
+
+/**
+ * 手动持久备份目录：DSH home 旁 `~/.dsh-backup-manual-<yyyyMMdd-HHmmss>/`。
+ * 与自动备份（`-backup-<时间戳>`）刻意分开命名：自动轮换只匹配 `-backup-<时间戳>`，
+ * 手动备份永远不会被轮换；同一秒重复点击由 {@link backupManualDshData} 追加 `-2`/`-3`… 去重。
+ */
+export function defaultManualBackupDir(home: string, now: Date = new Date()): string {
+  return join(dirname(home), `${basename(home)}-backup-manual-${backupTimestamp(now)}`)
 }
 
 /** 人类可读字节数（i18n 展示用）。 */
@@ -271,13 +320,29 @@ async function isOwnBackup(dir: string): Promise<boolean> {
   )
 }
 
-/** 备份目录名后缀：`<home 名>-backup-<yyyyMMdd-HHmmss>`。 */
+/** 自动备份目录名后缀：`<home 名>-backup-<yyyyMMdd-HHmmss>`。 */
 const BACKUP_SUFFIX_RE = /^\d{8}-\d{6}$/
+
+/** 手动备份目录名中段：`<home 名>-backup-manual-<yyyyMMdd-HHmmss>[-N]`。 */
+const MANUAL_BACKUP_MARK = '-backup-manual-'
+/** 手动备份时间戳后缀（同秒重复时追加 `-2`/`-3`…）。 */
+const MANUAL_SUFFIX_RE = /^\d{8}-\d{6}(?:-\d+)?$/
+
+/**
+ * 是否受保护备份（手动备份）：manifest 标了 `protected:true` 或 `kind:'manual'`，
+ * 或目录名带 `-backup-manual-`。轮换（{@link pruneOldBackups}）遇到即跳过。
+ */
+export function isProtectedBackup(dir: string): boolean {
+  if (basename(resolve(dir)).includes(MANUAL_BACKUP_MARK)) return true
+  const manifest = readCleanupManifest(dir)
+  return manifest?.protected === true || manifest?.kind === 'manual'
+}
 
 /**
  * 轮换：删掉 DSH home 同级的旧备份目录，**只保留本次这一份**（用户定案：只最新备份覆盖旧备份）。
  * 安全边界：只认 `<home 名>-backup-<时间戳>` 命名的同父目录，且必须是本插件写的备份
- * （见 {@link isOwnBackup}）；删除失败不阻断（返回已删列表）。
+ * （见 {@link isOwnBackup}）；**手动/受保护备份（见 {@link isProtectedBackup}）永不删除**——
+ * 即使它被重命名成自动备份的命名形态也一样（v3.2.0）；删除失败不阻断（返回已删列表）。
  */
 export async function pruneOldBackups(home: string, keepDir: string): Promise<string[]> {
   const parent = dirname(resolve(home))
@@ -296,6 +361,8 @@ export async function pruneOldBackups(home: string, keepDir: string): Promise<st
     const full = resolve(join(parent, name))
     if (full === keep) continue
     if (!(await isOwnBackup(full))) continue
+    // 手动持久备份永不被自动轮换覆盖（用户定案：手动备份不被自动覆盖）
+    if (isProtectedBackup(full)) continue
     try {
       await rm(full, { recursive: true, force: true })
       removed.push(full)
@@ -307,16 +374,90 @@ export async function pruneOldBackups(home: string, keepDir: string): Promise<st
 }
 
 /**
+ * 列出 DSH home 旁的本插件备份（含手动/自动/旧版 sessions-only），按时间倒序。
+ * 只认 `<home 名>-backup-...` 命名的同父目录（外加 `extraDirs` 显式指定）；
+ * 非本插件产物（无 manifest 且非旧版 sessions 形态）不会出现在列表里。
+ */
+export async function listDshBackups(home: string, opts: { extraDirs?: string[] } = {}): Promise<BackupDirInfo[]> {
+  const parent = dirname(resolve(home))
+  const prefix = `${basename(resolve(home))}-backup-`
+  const candidates = new Map<string, string>()
+  let names: string[] = []
+  try {
+    names = await readdir(parent)
+  } catch {
+    names = []
+  }
+  for (const name of names) {
+    if (!name.startsWith(prefix)) continue
+    const rest = name.slice(prefix.length)
+    const isAuto = BACKUP_SUFFIX_RE.test(rest)
+    const isManual = rest.startsWith('manual-') && MANUAL_SUFFIX_RE.test(rest.slice('manual-'.length))
+    if (!isAuto && !isManual) continue
+    candidates.set(resolve(join(parent, name)), name)
+  }
+  for (const extra of opts.extraDirs ?? []) {
+    const full = resolve(extra)
+    if (existsSync(full) && !candidates.has(full)) candidates.set(full, basename(full))
+  }
+  const out: BackupDirInfo[] = []
+  for (const [dir, name] of candidates) {
+    const manifest = readCleanupManifest(dir)
+    if (manifest !== null) {
+      // 自家备份：manifest 里必须有 dshHome（旧版也有）
+      if (typeof manifest.dshHome !== 'string' || manifest.dshHome === '') continue
+      const manual = manifest.protected === true || manifest.kind === 'manual' || name.includes(MANUAL_BACKUP_MARK)
+      const kind: BackupDirInfo['kind'] = manual ? 'manual' : manifest.kind === 'pre-upgrade' ? 'pre-upgrade' : 'full'
+      const createdAt = manifest.createdAt ?? manifest.timestamp ?? ''
+      out.push({ dir, name, kind, protected: manual, createdAt, manifest, valid: true })
+      continue
+    }
+    // 旧版「升级前备份」形态（只有 sessions/ 或 sessions-<时间戳>/）：只做列表展示，不能用于配置恢复
+    if (await isOwnBackup(dir)) {
+      const m = /sessions-(\d{8})-(\d{6})/.exec(name)
+      const createdAt = m !== null ? `${m[1].slice(0, 4)}-${m[1].slice(4, 6)}-${m[1].slice(6, 8)}T${m[2].slice(0, 2)}:${m[2].slice(2, 4)}:${m[2].slice(4, 6)}` : ''
+      out.push({ dir, name, kind: 'legacy', protected: false, createdAt, manifest: null, valid: false })
+    }
+  }
+  out.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.name.localeCompare(a.name))
+  return out
+}
+
+/** 取最近一份备份（可按条件过滤）；没有则返回 null。 */
+export async function findLatestBackup(
+  home: string,
+  opts: { extraDirs?: string[]; accept?: (info: BackupDirInfo) => boolean } = {},
+): Promise<BackupDirInfo | null> {
+  const all = await listDshBackups(home, { extraDirs: opts.extraDirs })
+  return all.find((info) => (opts.accept === undefined ? true : opts.accept(info))) ?? null
+}
+
+/** 同一秒重复备份时分配唯一目录：`<base>` 已存在则依次尝试 `<base>-2`、`<base>-3`…（绝不覆盖旧备份）。 */
+function uniqueBackupDir(base: string): string {
+  if (!existsSync(base)) return base
+  for (let i = 2; i < 1000; i += 1) {
+    const candidate = `${base}-${i}`
+    if (!existsSync(candidate)) return candidate
+  }
+  throw new Error(`无法为手动备份分配唯一目录：${base}`)
+}
+
+/**
  * 全量备份聊天记录 + 插件 + 注册技能 + 凭据/设置到 backupDir，写完 manifest.json 后轮换旧备份。
  * 已存在的条目才备份（新装 DSH 可能没有 profiles 等）；任一步失败抛错 → 调用方中止（原文件不动）。
- * @param opts.kind 备份来源（'full'＝卸载重装前；'pre-upgrade'＝升级前），写入 manifest 供识别
+ * @param opts.kind 备份来源（'full'＝卸载重装前；'pre-upgrade'＝升级前；'manual'＝手动持久备份），写入 manifest 供识别
  * @param opts.prune 是否轮换旧备份（默认 true）
+ * @param opts.protected 强制标记受保护（'manual' 自动为 true）；受保护备份不轮换
+ * @param opts.now 时间戳注入（测试用）
  */
 export async function backupDshData(
   home: string,
   backupDir: string,
-  opts: { kind?: 'full' | 'pre-upgrade'; prune?: boolean } = {},
+  opts: { kind?: CleanupBackupKind; prune?: boolean; protected?: boolean; now?: Date } = {},
 ): Promise<BackupResult> {
+  const kind: CleanupBackupKind = opts.kind ?? 'full'
+  const protectedBackup = opts.protected === true || kind === 'manual'
+  const createdAt = (opts.now ?? new Date()).toISOString()
   await mkdir(backupDir, { recursive: true })
   const items: CleanupBackupManifest['items'] = []
   const links: CleanupBackupLink[] = []
@@ -342,8 +483,10 @@ export async function backupDshData(
   }
   const manifest: CleanupBackupManifest = {
     tool: 'dsh-harness',
-    kind: opts.kind ?? 'full',
-    timestamp: new Date().toISOString(),
+    kind,
+    protected: protectedBackup,
+    createdAt,
+    timestamp: createdAt,
     dshHome: home,
     items,
     totalFiles,
@@ -351,13 +494,33 @@ export async function backupDshData(
     links,
   }
   await writeFile(join(backupDir, CLEANUP_MANIFEST), JSON.stringify(manifest, null, 2) + '\n', 'utf8')
-  const pruned = opts.prune === false ? [] : await pruneOldBackups(home, backupDir)
-  return { backupDir, totalFiles, totalBytes, items, pruned, links: links.length }
+  // 受保护/手动备份永不触发轮换；自动备份照旧只保留最新一份
+  const pruned = opts.prune === false || protectedBackup ? [] : await pruneOldBackups(home, backupDir)
+  return { backupDir, totalFiles, totalBytes, items, pruned, links: links.length, kind, protected: protectedBackup, createdAt }
+}
+
+/**
+ * 手动持久备份（v3.2.0「一键备份」用）：全量复制当前 DSH 数据到 `<home 名>-backup-manual-<时间戳>`。
+ *
+ * 与自动备份的区别（用户定案：该备份不被自动覆盖）：
+ * - 命名用 `-backup-manual-`，与自动轮换的 `-backup-<时间戳>` 分离，且 manifest 标记
+ *   `kind:'manual'` + `protected:true`（双保险：即便被改名成自动形态，轮换也会跳过）；
+ * - 本函数**不轮换**任何旧备份；同一秒重复调用自动分配 `-2`/`-3`… 唯一目录，不覆盖已有手动备份；
+ * - 调用方可在 `beforeBackup` 里先停掉 DSH 服务，拿一份一致快照（本函数不负责重启）。
+ * home 不存在时抛错；home 存在但一个条目都没有时仍写出空清单备份（明确记录「备份了什么」）。
+ */
+export async function backupManualDshData(home: string, opts: ManualBackupOptions = {}): Promise<BackupResult> {
+  if (!existsSync(home)) throw new Error(`DSH home 不存在，无法备份：${home}`)
+  const base = opts.backupDir ?? defaultManualBackupDir(home, opts.now)
+  const dir = uniqueBackupDir(base)
+  if (opts.beforeBackup !== undefined) await opts.beforeBackup()
+  return backupDshData(home, dir, { kind: 'manual', protected: true, prune: false, now: opts.now })
 }
 
 /**
  * 升级前的全量备份（v2.9.8 取代「只备份 sessions」）：聊天记录 + 插件 + 技能 + 配置一起保底，
- * 结束后只保留最新一份。home 不存在或一个条目都没有时返回 null（新装用户无需备份）。
+ * 结束后只轮换**自动备份**（只保留最新一份）；手动持久备份（`-backup-manual-` / `protected`）不受影响。
+ * home 不存在或一个条目都没有时返回 null（新装用户无需备份）。
  */
 export async function backupBeforeUpgrade(
   home: string,

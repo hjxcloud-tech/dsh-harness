@@ -1,10 +1,22 @@
 /**
- * v2.3.2 嵌入认证适配器隔离验证（一次性脚本，非发布物）：
+ * 嵌入认证适配器隔离验证（一次性脚本，非发布物；v2.3.2 引入，2026-12-14 按 DSH 0.3.0 校正）：
  * ① 用当前 bridge.ts 真源把桥接写入隔离 home；
  * ② 拉起指定 DSH 版本，等 stdout 打印认证 URL；
- * ③ HTTP 探测矩阵：面板路径(ob=1+token→200 带注入变量)/浏览器路径(裸 token→303+Set-Cookie)/
- *    未认证(401)/fence 原样(伪造 Host→403)/Bearer 与 query 双通道/无 ob 标记不得直发；
- * ④ rc.2（无 browser-auth）：适配器应静默、页面照常 200。
+ * ③ HTTP/WS 探测矩阵（11 项）：
+ *    - 面板路径 GET /?token&ob=1 → 200（普通 + 跨站 iframe 头）且注入 __DSH_EMBED_TOKEN__ / __DSH_BOOT__；
+ *    - 浏览器路径 GET /?token（无 ob）→ 303 + Set-Cookie；ob≠1 不得直发 200；
+ *    - 未认证 GET / → 401 + 认证页（0.3.0 是 Remote 登录页 HTML；旧版是 authentication required 文本）；
+ *    - 无凭据跨站 GET / → 403 forbidden；API 无凭据 → 401；API Bearer → 200（含跨站头，A4）；
+ *    - API query token 口径：0.3.0 裸 query → 401（旧 0.2.x 的 HTTP query 通道已停用），ob=1+query → 200；
+ *    - WS /api/remote.mux 升级：带 query token → 101；无凭据 → 401/403；跨站无凭据 → 403；
+ *    - fence 优先：伪造 Host（无凭据 / 合法 Bearer / ob=1+query / WS query token）→ 一律 403。
+ * ④ plain 模式（无 browser-auth 的旧版）：适配器应静默、页面照常 200。
+ *
+ * 0.3.0-rc.2 实测校正（2026-12-14）：未认证 GET / 的 body 由 Remote 的登录页接管（401 HTML，
+ * 带 id="auth-card"/id="token-form"，无 boot/桥接数据）；API 凭据改为 cookie 体系，裸 query token
+ * 不再作 HTTP 凭据（WS 升级仍只能靠 query token，因浏览器 WebSocket 不能带 Authorization）；
+ * WS 的 `Sec-WebSocket-Key` 必须是合法 16 字节 base64，否则网关会先回 400（不能据此判定鉴权失败）。
+ *
  * 用法：node scripts/verify-embed.mjs <bin.js 路径> <隔离 home> <mode:auth|plain>
  */
 import { build } from 'esbuild'
@@ -14,7 +26,7 @@ import { request } from 'node:http'
 import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { connect } from 'node:net'
 
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { tempDir } from './tmp-track.mjs'
 
@@ -100,6 +112,9 @@ const launchUrl = mode === 'auth'
       throw new Error('server never came up: ' + stdoutBuf.slice(0, 400))
     })()
 console.log(`[boot] launch url: ${launchUrl === '' ? '(plain mode: none)' : launchUrl.replace(/token=\S+/, 'token=***')}`)
+let dshVersion = '?'
+try { dshVersion = JSON.parse(readFileSync(join(dirname(binPath), '..', 'package.json'), 'utf8')).version ?? '?' } catch { /* 版本只用于日志 */ }
+console.log(`[boot] dsh version: ${dshVersion}`)
 const token = mode === 'auth' ? (new URL(launchUrl).searchParams.get('token') ?? '') : ''
 if (mode === 'auth' && token === '') {
   console.error('auth mode but token not parsed from launch url')
@@ -128,13 +143,16 @@ function probe(method, path, { headers = {}, host } = {}) {
   })
 }
 
-// 原始 WebSocket 升级握手：只取 HTTP 状态行（101=握手成功，401/403=被围栏/认证拒）
-function wsHandshake(path) {
+// 原始 WebSocket 升级握手：只取 HTTP 状态行（101=握手成功，401/403=被围栏/认证拒，400=密钥无效）
+// 注意 Sec-WebSocket-Key 必须是合法 16 字节 base64：不合法的 key 会被 ws 网关先回 400，
+// 那是**鉴权已通过之后**的协议拒绝，不能拿它当 401/403 判据（0.3.0-rc.2 实测踩过）。
+function wsHandshake(path, { headers = {}, host } = {}) {
   return new Promise((resolve, reject) => {
     const socket = connect({ host: '127.0.0.1', port: PORT }, () => {
-      const key = 'dshverifykey0123456789ab=='
+      const key = 'dGhlIHNhbXBsZSBub25jZQ=='
       socket.write(
-        `GET ${path} HTTP/1.1\r\nhost: 127.0.0.1:${String(PORT)}\r\nupgrade: websocket\r\nconnection: upgrade\r\nsec-websocket-key: ${key}\r\nsec-websocket-version: 13\r\n\r\n`,
+        `GET ${path} HTTP/1.1\r\nhost: ${host ?? `127.0.0.1:${String(PORT)}`}\r\nupgrade: websocket\r\nconnection: upgrade\r\nsec-websocket-key: ${key}\r\nsec-websocket-version: 13\r\n` +
+        Object.entries(headers).map(([name, value]) => `${name}: ${value}\r\n`).join('') + '\r\n',
       )
     })
     const timer = setTimeout(() => { socket.destroy(); reject(new Error('ws handshake timeout')) }, 8000)
@@ -160,14 +178,30 @@ async function check(name, fn) {
   }
 }
 
+const apiHeaders = { 'content-type': 'application/json' }
+const crossHeaders = {
+  origin: 'app://obsidian.md',
+  'sec-fetch-site': 'cross-site',
+  'sec-fetch-mode': 'navigate',
+  'sec-fetch-dest': 'iframe',
+}
+// 认证模式先探一次根路径：0.3.0 的远程登录页（401 HTML）与旧版 401 文本是后续判定分支的依据。
+const rootProbe = mode === 'auth' ? await probe('GET', '/') : null
+const modernAuth = rootProbe !== null && rootProbe.text.includes('id="auth-card"') && rootProbe.text.includes('id="token-form"')
 if (mode === 'auth') {
-  await check('面板：GET /?token&ob=1 → 200 + 注入 __DSH_EMBED_TOKEN__=" + __DSH_BOOT__', async () => {
-    const r = await probe('GET', `/?token=${encodeURIComponent(token)}&ob=1`)
-    if (r.status !== 200) throw new Error(`status ${String(r.status)}`)
-    if (!r.text.includes('__DSH_EMBED_TOKEN__="')) throw new Error('embed token assignment not injected')
-    if (!r.text.includes('String(i.href||i.url||i)')) throw new Error('page patch missing URL-object fix')
-    if (!r.text.includes('__DSH_BOOT__')) throw new Error('boot markers missing')
-    return '200'
+  console.log(`[probe] unauthenticated GET / → ${String(rootProbe.status)} (${modernAuth ? '0.3.0 Remote auth page' : 'legacy response'})`)
+}
+
+if (mode === 'auth') {
+  await check('面板：GET /?token&ob=1 → 200 + 注入 __DSH_EMBED_TOKEN__/__DSH_BOOT__（普通 + 跨站 iframe 头）', async () => {
+    for (const [label, headers] of [['same-origin', {}], ['cross-site', crossHeaders]]) {
+      const r = await probe('GET', `/?token=${encodeURIComponent(token)}&ob=1`, { headers })
+      if (r.status !== 200) throw new Error(`${label}: status ${String(r.status)}`)
+      if (!r.text.includes('__DSH_EMBED_TOKEN__="')) throw new Error(`${label}: embed token assignment not injected`)
+      if (!r.text.includes('String(i.href||i.url||i)')) throw new Error(`${label}: page patch missing URL-object fix`)
+      if (!r.text.includes('__DSH_BOOT__')) throw new Error(`${label}: boot markers missing`)
+    }
+    return '200 x2'
   })
   await check('浏览器路径：GET /?token（无 ob）→ 303 + Set-Cookie（原样）', async () => {
     const r = await probe('GET', `/?token=${encodeURIComponent(token)}`)
@@ -180,49 +214,85 @@ if (mode === 'auth') {
     if (r.status === 200) throw new Error('served index for ob=9')
     return `status ${String(r.status)}`
   })
-  await check('未认证：GET / → 401 authentication required', async () => {
-    const r = await probe('GET', '/')
-    if (r.status !== 401 || !r.text.includes('authentication required')) throw new Error(`status ${String(r.status)}`)
-    return '401'
+  await check('未认证：GET / → 401 + 认证页（0.3.0 Remote 登录页；旧版 authentication required）', async () => {
+    const r = rootProbe
+    if (r.status !== 401) throw new Error(`status ${String(r.status)}`)
+    if (r.text.includes('__DSH_BOOT__') || r.text.includes('__DSH_EMBED_TOKEN__') || r.text.includes('__DSH_OBSIDIAN_BRIDGE__')) {
+      throw new Error('401 page leaks app boot/bridge data')
+    }
+    if (modernAuth) return '401 + auth page (0.3.0)'
+    if (!r.text.includes('authentication required')) throw new Error('401 body is neither 0.3.0 auth page nor legacy authentication-required text')
+    return '401 + authentication required (legacy)'
   })
-  await check('API：Bearer 头 → 200 RPC 信封', async () => {
-    const r = await probe('POST', '/api/session/list', { headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' } })
-    if (r.status !== 200) throw new Error(`status ${String(r.status)} body=${r.text.slice(0, 120)}`)
-    return '200'
+  await check('无凭据跨站 GET / → 403 forbidden（B3 红线）', async () => {
+    const r = await probe('GET', '/', { headers: crossHeaders })
+    if (r.status !== 403) throw new Error(`status ${String(r.status)}`)
+    if (!r.text.includes('forbidden')) throw new Error(`body=${JSON.stringify(r.text.slice(0, 80))}`)
+    return '403'
   })
-  await check('API：query token → 200（WS 兜底通道）', async () => {
-    const r = await probe('POST', `/api/session/list?token=${encodeURIComponent(token)}`, { headers: { 'content-type': 'application/json' } })
-    if (r.status !== 200) throw new Error(`status ${String(r.status)}`)
-    return '200'
+  await check('API：Bearer 头 → 200 RPC 信封（普通 + 跨站头；A4）', async () => {
+    for (const [label, headers] of [['same-origin', apiHeaders], ['cross-site', { ...apiHeaders, ...crossHeaders }]]) {
+      const r = await probe('POST', '/api/session/list', { headers: { ...headers, authorization: 'Bearer ' + token } })
+      if (r.status !== 200) throw new Error(`${label}: status ${String(r.status)} body=${r.text.slice(0, 120)}`)
+      if (!r.text.includes('server-response')) throw new Error(`${label}: not an RPC envelope`)
+    }
+    return '200 x2'
   })
-  // 0.1.2+ 事件通道重构为 /api fetch 路由（websocket-downlink 已删除），/api/events.mux 为死路径；
-  // rc.2 源码亦证明 WS 升级只过 fence 不吃 browser-auth → 此探测仅作版本形态哨兵，超时按 SKIP
-  await check('WS 事件通道（若存在）：Upgrade 带 query token → 非 401/403', async () => {
+  await check('API：query token 口径（0.3.0 裸 query 401；ob=1+query 200；旧版裸 query 200）', async () => {
+    const bare = await probe('POST', `/api/session/list?token=${encodeURIComponent(token)}`, { headers: apiHeaders })
+    if (modernAuth) {
+      if (bare.status !== 401) throw new Error(`bare query: status ${String(bare.status)}`)
+      const marked = await probe('POST', `/api/session/list?token=${encodeURIComponent(token)}&ob=1`, { headers: apiHeaders })
+      if (marked.status !== 200) throw new Error(`ob=1 query: status ${String(marked.status)}`)
+      return 'bare=401 ob=1=200'
+    }
+    if (bare.status !== 200) throw new Error(`legacy bare query: status ${String(bare.status)}`)
+    return 'legacy bare=200'
+  })
+  await check(modernAuth ? 'WS：/api/remote.mux 升级 + query token → 101（0.3.0 聊天通道）' : 'WS 事件通道（旧版哨兵）：Upgrade 带 query token → 非 401/403', async () => {
+    if (modernAuth) {
+      const code = await wsHandshake(`/api/remote.mux?token=${encodeURIComponent(token)}`)
+      if (code !== 101) throw new Error(`status ${String(code)}`)
+      return '101'
+    }
     let code
     try { code = await wsHandshake(`/api/events.mux?token=${encodeURIComponent(token)}`) } catch { return 'SKIP (无该升级路由——事件已走 /api fetch 通道)' }
     if (code === 401 || code === 403) throw new Error(`upgrade rejected ${String(code)}`)
     return `status ${String(code)}`
   })
-  await check('WS 事件通道（若存在）：无凭证 Upgrade → 401/403/非挂起', async () => {
+  await check(modernAuth ? 'WS：无凭证升级 → 401/403；跨站无凭证升级 → 403' : 'WS 事件通道（旧版哨兵）：无凭证 Upgrade → 401/403/非挂起', async () => {
+    if (modernAuth) {
+      const bare = await wsHandshake('/api/remote.mux')
+      if (bare !== 401 && bare !== 403) throw new Error(`no-cred status ${String(bare)}`)
+      const cross = await wsHandshake('/api/remote.mux', { headers: crossHeaders })
+      if (cross !== 403) throw new Error(`cross-site no-cred status ${String(cross)}`)
+      return `no-cred=${String(bare)} cross=${String(cross)}`
+    }
     let code
     try { code = await wsHandshake('/api/events.mux') } catch { return 'SKIP (同上)' }
     if (code !== 401 && code !== 403) throw new Error(`unexpected ${String(code)}`)
     return `status ${String(code)}`
   })
   await check('API：无凭证 → 401', async () => {
-    const r = await probe('POST', '/api/session/list', { headers: { 'content-type': 'application/json' } })
+    const r = await probe('POST', '/api/session/list', { headers: apiHeaders })
     if (r.status !== 401) throw new Error(`status ${String(r.status)}`)
     return '401'
   })
-  await check('fence 原样：伪造 Host 无凭证 → 403（不是 401）', async () => {
-    const r = await probe('POST', '/api/session/list', { headers: { 'content-type': 'application/json' }, host: 'evil.test' })
-    if (r.status !== 403) throw new Error(`status ${String(r.status)}`)
-    return '403'
-  })
-  await check('fence 优先：伪造 Host + 合法 token → 仍 403', async () => {
-    const r = await probe('POST', `/api/session/list?token=${encodeURIComponent(token)}`, { headers: { 'content-type': 'application/json' }, host: 'evil.test' })
-    if (r.status !== 403) throw new Error(`status ${String(r.status)}`)
-    return '403'
+  await check('fence 优先：伪造 Host → 无凭据 / 合法 Bearer / ob=1+query / WS query token 均 403', async () => {
+    const cases = [
+      ['api no-cred', await probe('POST', '/api/session/list', { headers: apiHeaders, host: 'evil.test' })],
+      ['api Bearer', await probe('POST', '/api/session/list', { headers: { ...apiHeaders, authorization: 'Bearer ' + token }, host: 'evil.test' })],
+      ['api ob=1+query', await probe('POST', `/api/session/list?token=${encodeURIComponent(token)}&ob=1`, { headers: apiHeaders, host: 'evil.test' })],
+    ]
+    for (const [label, r] of cases) {
+      if (r.status !== 403) throw new Error(`${label}: status ${String(r.status)}`)
+    }
+    if (modernAuth) {
+      const code = await wsHandshake(`/api/remote.mux?token=${encodeURIComponent(token)}`, { host: 'evil.test' })
+      if (code !== 403) throw new Error(`WS query token: status ${String(code)}`)
+      return '403 x3 + WS 403'
+    }
+    return '403 x3'
   })
 } else {
   await check('rc.2 静默：GET / → 200 且【不】含 __DSH_EMBED_TOKEN__=" 赋值', async () => {

@@ -29,10 +29,16 @@ export class CleanReinstallModal extends Modal {
   onOpen(): void {
     const { contentEl } = this
     contentEl.addClass('dsh-cleanup-modal')
+    contentEl.addClass('dsh-confirm-modal')
     contentEl.createEl('h3', { text: t('cleanup.modal.title') })
     contentEl.createEl('p', { text: t('cleanup.modal.warn'), cls: 'dsh-cleanup-warn' })
-    contentEl.createEl('p', { text: t('cleanup.modal.keep') })
-    contentEl.createEl('p', { text: t('cleanup.modal.suggest') })
+    contentEl.createEl('p', { text: t('cleanup.modal.keepTitle'), cls: 'dsh-symptoms-title' })
+    const keep = contentEl.createEl('ul', { cls: 'dsh-modal-bullets' })
+    for (const line of t('cleanup.modal.keep').split('\n').map((l) => l.trim()).filter((l) => l !== '')) {
+      keep.createEl('li', { text: line })
+    }
+    contentEl.createEl('p', { text: t('cleanup.modal.suggest'), cls: 'dsh-modal-detail' })
+    contentEl.createEl('p', { text: t('cleanup.modal.duration'), cls: 'dsh-modal-detail' })
 
     new Setting(contentEl)
       .setName(t('cleanup.modal.backupDir'))
@@ -73,6 +79,34 @@ export class CleanReinstallModal extends Modal {
         })
       return this.confirmBtn
     })
+  }
+
+  onClose(): void {
+    this.contentEl.empty()
+  }
+}
+
+/** 卸载并重装结果弹窗：必须让用户看到结果、备份目录与启动校验是否通过；失败时保留原因。 */
+export class CleanupResultModal extends Modal {
+  constructor(
+    app: App,
+    private readonly result: { ok: boolean; message: string },
+  ) {
+    super(app)
+  }
+
+  onOpen(): void {
+    const { contentEl } = this
+    contentEl.addClass('dsh-aed-modal')
+    contentEl.createEl('h3', { text: t(this.result.ok ? 'cleanup.result.titleOk' : 'cleanup.result.titleFail') })
+    contentEl.createEl('p', { text: this.result.message, cls: this.result.ok ? 'dsh-modal-detail' : 'dsh-modal-danger' })
+    contentEl.createEl('p', { text: t('cleanup.result.hint'), cls: 'dsh-modal-hint' })
+    new Setting(contentEl).addButton((b) =>
+      b
+        .setButtonText(t('bridge.help.close'))
+        .setCta()
+        .onClick(() => this.close()),
+    )
   }
 
   onClose(): void {

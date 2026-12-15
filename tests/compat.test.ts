@@ -25,6 +25,8 @@ describe('judgeDshCompat（本机 DSH 版本 → 适配等级；区间端点为�
     // 区间内的未登记版本（如官方 0.1.5 正式版、0.1.6-alpha.0）按 within-line 处理：不冒充实测，也不吓唬用户。
     expect(judgeDshCompat('0.1.5')).toBe('within-line')
     expect(judgeDshCompat('0.1.6-alpha.0')).toBe('within-line')
+    // 0.3.0 线的未登记预发布版（rc.1）在区间内、但不是实测端点 → within-line，不冒充实测
+    expect(judgeDshCompat('0.3.0-rc.1')).toBe('within-line')
   })
   it('高于实测上界 → untested-newer；低于下界 → legacy', () => {
     // **判据不写死版本号**：上界随每次实测登记而上推（见 compat.ts 的维护规矩），
@@ -57,6 +59,7 @@ describe('judgeDshCompat（本机 DSH 版本 → 适配等级；区间端点为�
   it('实测过的版本一律判 tested（登记规矩：只登记真跑过的，见 compat.ts 注释）', () => {
     expect(judgeDshCompat('0.1.7-rc.2')).toBe('tested')
     expect(judgeDshCompat('0.1.7-rc.1')).toBe('tested')
+    expect(judgeDshCompat('0.3.0-rc.2')).toBe('tested')
   })
   it('adaptedRangeLabel 就是两个端点（README/信息栏与判定共用同一事实源）', () => {
     expect(adaptedRangeLabel()).toBe(`${DSH_ADAPTED_MIN} ~ ${DSH_ADAPTED_MAX_TESTED}`)
@@ -157,8 +160,9 @@ describe('fallbackTargetFor（回退目标）', () => {
     expect(fallbackTargetFor('')).toBe(DSH_ADAPTED_MAX_TESTED)
   })
   it('落在已测区间内 → 严格低于当前的最高已测版本（真回退，不是重装同版本）', () => {
-    // 上界升到 0.2.2-rc.5 后，新的「低一档已测版本」是 0.2.2-rc.3（rc.4 未登记，不参与回退）
-    expect(fallbackTargetFor(DSH_ADAPTED_MAX_TESTED)).toBe('0.2.2-rc.3')
+    // 上界升到 0.3.0-rc.2 后，新的「低一档已测版本」是 0.2.2-rc.5（0.2.2-rc.4 未登记，不参与回退）
+    expect(fallbackTargetFor(DSH_ADAPTED_MAX_TESTED)).toBe('0.2.2-rc.5')
+    expect(fallbackTargetFor('0.2.2-rc.5')).toBe('0.2.2-rc.3')
     expect(fallbackTargetFor('0.2.2-rc.3')).toBe('0.2.2-rc.1')
     expect(fallbackTargetFor('0.2.2-rc.1')).toBe('0.2.1-rc.4')
     expect(fallbackTargetFor('0.2.1-rc.4')).toBe('0.2.1-rc.2')
@@ -168,7 +172,7 @@ describe('fallbackTargetFor（回退目标）', () => {
     expect(fallbackTargetFor(DSH_ADAPTED_MIN)).toBe(DSH_ADAPTED_MIN)
   })
   it('目标永远落在已登记实测版本里（不越界、不写死字面量）', () => {
-    for (const cur of ['', '0.2.2-rc.1', '0.2.1-rc.4', '0.1.6-alpha.1', '0.3.0']) {
+    for (const cur of ['', '0.2.2-rc.1', '0.2.1-rc.4', '0.1.6-alpha.1', '0.3.0-rc.2', '0.3.0']) {
       const target = fallbackTargetFor(cur)
       expect(DSH_TESTED_VERSIONS.includes(target)).toBe(true)
     }

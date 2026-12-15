@@ -514,6 +514,241 @@ describe('bridgeScriptSource', () => {
     expect(conn.authorizeIndex({ method: 'GET', url: 'http://127.0.0.1:3080/api/x?token=TK&ob=1', headers: {} }, {})).toBe(false)
     expect(conn.authorizeIndex({ method: 'POST', url: 'http://127.0.0.1:3080/?token=TK&ob=1', headers: {} }, {})).toBe(false)
   })
+  describe('v3.1.0 DSH 0.3.0 事件级嵌入适配器（embedPatchAuthV3）', () => {
+    /** 用假 ctx/conn/httpCtx 跑一遍生成插件的 apply，返回装上的监听器与被注入的 index 变换。 */
+    async function activate(ready: () => boolean): Promise<{
+      authorize: ((req: unknown, policy?: unknown) => unknown)[]
+      request: ((req: unknown, res: unknown, next: () => Promise<void>) => Promise<unknown> | unknown)[]
+      onOptions: Record<string, unknown>
+      webServer: { getOrigin: () => string; readResource: (r: Request, p: unknown) => Promise<Response>; tapIndex: (f: (h: string) => string) => () => void }
+      entryUrl: ((base: string, entries: { label?: string; url: string }[]) => void)[]
+      conn: { browserPeer: { id: string; signal: { aborted: boolean } }; disposed: boolean; admit: (facts: { headers?: Record<string, unknown> }) => unknown }
+    }> {
+      const { transformSync } = await import('esbuild')
+      const cjs = transformSync(bridgePluginSource(), { loader: 'js', format: 'cjs' }).code
+      const req = createRequire(import.meta.url)
+      const mod = { exports: {} as Record<string, unknown> }
+      new Function('require', 'module', 'exports', cjs)(req, mod, mod.exports)
+      const plugin = mod.exports as { apply: (ctx: unknown) => void }
+
+      const authorize: ((r: unknown, p?: unknown) => unknown)[] = []
+      const request: ((r: unknown, res: unknown, next: () => Promise<void>) => Promise<unknown> | unknown)[] = []
+      const entryUrl: ((base: string, entries: { label?: string; url: string }[]) => void)[] = []
+      const taps: ((h: string) => string)[] = []
+      const onOptions: Record<string, unknown> = {}
+      const webServer = {
+        getOrigin: (): string => 'http://127.0.0.1:3081',
+        tapIndex: (fn: (h: string) => string): (() => void) => {
+          taps.push(fn)
+          return () => undefined
+        },
+        // 与 0.3.0 的 readResource 对齐：命中 fallback 资源后返回渲染过的 index（tapIndex 已生效）
+        readResource: async (r: Request): Promise<Response> => {
+          const html = '<!doctype html><html><head><title>t</title></head><body></body></html>'
+          return new Response(taps.reduce((acc, fn) => fn(acc), html), {
+            status: 200,
+            headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+          })
+        },
+      }
+      const httpCtx = {
+        webServer,
+        on: (name: string, handler: (...args: never[]) => unknown, options?: unknown): void => {
+          onOptions[name] = options
+          if (name === 'webserver/authorize') authorize.push(handler as never)
+          else if (name === 'webserver/request') request.push(handler as never)
+          else if (name === 'webserver/entry-url') entryUrl.push(handler as never)
+        },
+        // 模拟 token 插件的官方收集器：就绪后才 push 带 token 的登录链接
+        emit: (name: string, base: string, entries: { label?: string; url: string }[]): void => {
+          if (name !== 'webserver/entry-url' || !ready()) return
+          entries.push({ label: 'dsh web', url: `${base}?token=TK3` })
+        },
+        effect: (fn: () => unknown): void => {
+          fn()
+        },
+      }
+      // 0.3.0 的 connection 没有 authenticatedUrl（这正是 V3 分支的触发条件）；admit 仍在，桥接
+      // 拿它做 Host 闸：非 loopback Host 判 403（伪造 Host / DNS rebinding），loopback 则通过到认证层
+      // 返回 401（embedHostAccepted 已先拿掉 cookie/authorization，所以这里总是 401）。
+      const conn = {
+        browserPeer: { id: 'peer', signal: { aborted: false } },
+        disposed: false,
+        admit: (facts: { headers?: Record<string, unknown> }): unknown => {
+          const raw = (facts && facts.headers) || {}
+          const host = String(raw.host || '')
+          const hostname = host.replace(/:\d+$/, '')
+          if (!/^(127\.0\.0\.1|localhost|\[::1\])$/.test(hostname)) return { rejection: 403 }
+          return { rejection: 401 }
+        },
+      }
+      plugin.apply({
+        inject: (deps: string[], fn: (c: unknown) => void): void => {
+          if (deps.includes('connection')) fn({ connection: conn })
+          if (deps.includes('webServer')) fn(httpCtx)
+        },
+        effect: (): void => undefined,
+        on: (): void => undefined,
+      })
+      return { authorize, request, onOptions, webServer, entryUrl, conn }
+    }
+
+    /** 假 ServerResponse：记录状态/头/体，供断言直发路径。 */
+    function fakeResponse(): { statusCode: number; headers: Record<string, string>; body: Buffer | undefined; headersSent: boolean; ended: boolean; destroyed: boolean; writeHead: (s: number, h?: Record<string, string>) => void; end: (b?: Buffer) => void; destroy: () => void } {
+      return {
+        statusCode: 0,
+        headers: {},
+        body: undefined,
+        headersSent: false,
+        ended: false,
+        destroyed: false,
+        writeHead(status: number, headers?: Record<string, string>): void {
+          this.statusCode = status
+          this.headers = headers ?? {}
+          this.headersSent = true
+        },
+        end(body?: Buffer): void {
+          this.body = body
+          this.ended = true
+        },
+        destroy(): void {
+          this.destroyed = true
+        },
+      }
+    }
+
+    it('生成的插件源码里 V3 分支齐备，旧分支标记一个不少', () => {
+      const p = bridgePluginSource()
+      // V3 三件事：取 token（entry-url 收集）、准入放行（authorize + prepend）、index 直发（request + readResource）
+      expect(p).toContain('function embedTokenV3(')
+      expect(p).toContain("httpCtx.emit('webserver/entry-url'")
+      expect(p).toContain('function embedPatchAuthV3(')
+      expect(p).toContain("httpCtx.on('webserver/authorize'")
+      expect(p).toContain("httpCtx.on('webserver/request'")
+      expect(p).toContain('{ prepend: true })')
+      expect(p).toContain('server.readResource(new Request(target, { method: request.method, headers: headers }), peer)')
+      // 凭据判据：Bearer / ob=1+query / 仅 upgrade 的裸 query；全部全等比较（不许 startsWith/正则放宽）
+      expect(p).toContain('function embedCredentialMatch(')
+      expect(p).toContain("if (embedHeader(req, 'authorization') === 'Bearer ' + token) return true")
+      expect(p).toContain('if (!sp || sp.get(EMBED_TOKEN_QUERY) !== token) return false')
+      expect(p).toContain("if (sp.get(EMBED_MARKER_QUERY) === '1') return true")
+      expect(p).toContain("if (req && req.transport === 'upgrade') return true")
+      // Host 闸（0.3.0-rc.2 实测）：伪造 Host + 合法 Bearer 曾能绕过 fence，必须用 conn.admit 的 Host 判据兜住
+      expect(p).toContain('function embedHostAccepted(')
+      expect(p).toContain("if (!conn || typeof conn.admit !== 'function') return false")
+      expect(p).toContain("if (policy === 'anonymous') return undefined")
+      expect(p).toContain('if (!embedHostAccepted(request, conn)) return undefined')
+      expect(p).toContain('if (!embedHostAccepted(request, conn)) return next()')
+      // 特性探测而非版本号比较
+      expect(p).toContain('typeof conn.authenticatedUrl !== \'function\'')
+      expect(p).toContain("typeof server.readResource !== 'function'")
+      expect(p).toContain("if (typeof conn.admit !== 'function') return false")
+      // 取不到 token 必须留痕（不静默）
+      expect(p).toContain("embedLog('v3 token unavailable')")
+      // 0.2.x 旧分支原样保留：三包裹与防重复标记仍在
+      expect(p).toContain('__dshEmbedPatched')
+      expect(p).toContain('requestRejection')
+      expect(p).toContain('authorizeIndex')
+      expect(p).toContain("const admission = origAdmit.call(this, req)")
+    })
+
+    it('准入事件：ob=1+token / Bearer / WS 升级 query 放行；缺凭据、错凭据、伪造 Host、匿名路由一律放回原判', async () => {
+      const { authorize, onOptions, conn } = await activate(() => true)
+      expect(authorize).toHaveLength(1)
+      // 必须 prepend：否则 connection 的栅栏先返回 deny，桥接永远轮不到
+      expect(onOptions['webserver/authorize']).toEqual({ prepend: true })
+      const handler = authorize[0]
+      const allow = { kind: 'allow', peer: { id: 'peer', signal: { aborted: false } } }
+      const trusted = { host: '127.0.0.1:3081' }
+      // ① ob=1 + token 全等（0.3.0 的 WebAuthRequest：url 是 URL 对象）
+      expect(handler({ url: new URL('http://127.0.0.1:3081/?token=TK3&ob=1'), headers: trusted, method: 'GET', transport: 'http' }, 'required')).toEqual(allow)
+      // ② Bearer 全等（/api 与 WS 升级靠这条）
+      expect(handler({ url: new URL('http://127.0.0.1:3081/api/session/list'), headers: { ...trusted, authorization: 'Bearer TK3' }, method: 'POST', transport: 'http' }, 'required')).toEqual(allow)
+      // ②b A4：跨站头下 Bearer 同样放行（Host 闸保留；Origin/Sec-Fetch-Site 不参与凭据路径）
+      expect(handler({ url: new URL('http://127.0.0.1:3081/api/session/list'), headers: { ...trusted, authorization: 'Bearer TK3', origin: 'app://obsidian.md', 'sec-fetch-site': 'cross-site' }, method: 'POST', transport: 'http' }, 'required')).toEqual(allow)
+      // ③ WS 升级：浏览器 WebSocket 不能带 Authorization，桥接脚本只能追 query token（无 ob）；
+      // 0.3.0-rc.2 实测不修这条会 401（dsh-client-remote-connection 的 /api/remote.mux 升级）。
+      expect(handler({ url: new URL('http://x/api/remote.mux?token=TK3'), headers: trusted, method: 'GET', transport: 'upgrade' }, 'required')).toEqual(allow)
+      // ④ 缺失 / 错误 / 少了 ob 的 HTTP / 错误凭据 —— 一律 undefined，让 connection 的 401/403 原判生效
+      expect(handler({ url: new URL('http://x/'), headers: trusted, method: 'GET', transport: 'http' }, 'required')).toBeUndefined()
+      expect(handler({ url: new URL('http://x/?token=OTHER&ob=1'), headers: trusted, method: 'GET', transport: 'http' }, 'required')).toBeUndefined()
+      expect(handler({ url: new URL('http://x/?token=TK3'), headers: trusted, method: 'GET', transport: 'http' }, 'required')).toBeUndefined()
+      // 0.3.0：HTTP API 的裸 query token 不再是凭据（旧 0.2.x 的 query 通道只在 upgrade 传输上保留）
+      expect(handler({ url: new URL('http://x/api/session/list?token=TK3'), headers: trusted, method: 'POST', transport: 'http' }, 'required')).toBeUndefined()
+      expect(handler({ url: new URL('http://x/api/x'), headers: { ...trusted, authorization: 'Bearer OTHER' }, method: 'POST', transport: 'http' }, 'required')).toBeUndefined()
+      // ⑤ 伪造 Host + 合法凭据（Bearer / WS query / ob=1）→ 仍 undefined（落回上游 fence 403；Host 闸兜住）
+      expect(handler({ url: new URL('http://x/api/session/list'), headers: { host: 'evil.test', authorization: 'Bearer TK3' }, method: 'POST', transport: 'http' }, 'required')).toBeUndefined()
+      expect(handler({ url: new URL('http://x/api/remote.mux?token=TK3'), headers: { host: 'evil.test' }, method: 'GET', transport: 'upgrade' }, 'required')).toBeUndefined()
+      expect(handler({ url: new URL('http://x/?token=TK3&ob=1'), headers: { host: 'evil.test' }, method: 'GET', transport: 'http' }, 'required')).toBeUndefined()
+      // ⑥ 匿名路由不插队；connection 已 disposed 时也不放行
+      expect(handler({ url: new URL('http://x/connect?token=TK3'), headers: { ...trusted, authorization: 'Bearer TK3' }, method: 'GET', transport: 'http' }, 'anonymous')).toBeUndefined()
+      conn.disposed = true
+      expect(handler({ url: new URL('http://x/api/session/list'), headers: { ...trusted, authorization: 'Bearer TK3' }, method: 'POST', transport: 'http' }, 'required')).toBeUndefined()
+    })
+
+    it('请求事件：GET/HEAD 的 ob=1+token 直发渲染结果（200 且注入桥接），其余一律 next()', async () => {
+      const { request, onOptions } = await activate(() => true)
+      expect(request).toHaveLength(1)
+      expect(onOptions['webserver/request']).toEqual({ prepend: true })
+      const handler = request[0]
+      const trusted = { host: '127.0.0.1:3081' }
+      // GET：直发 200，body 含桥接脚本与本次进程的 embed token（证明 tapIndex 注入仍在链上）
+      const res = fakeResponse()
+      let nextCalls = 0
+      await handler({ method: 'GET', url: '/?token=TK3&ob=1', headers: trusted }, res, async () => { nextCalls++ })
+      expect(nextCalls).toBe(0)
+      expect(res.statusCode).toBe(200)
+      expect(res.headers['content-type']).toContain('text/html')
+      const html = String(res.body)
+      expect(html).toContain('__DSH_OBSIDIAN_BRIDGE__')
+      expect(html).toContain('__DSH_EMBED_TOKEN__')
+      expect(html).toContain('TK3')
+      // 跨站首屏导航（A2/A3 的真实形态）：Origin app://obsidian.md + Sec-Fetch-Site: cross-site 仍直发 200
+      const cross = fakeResponse()
+      await handler({ method: 'GET', url: '/?token=TK3&ob=1', headers: { ...trusted, origin: 'app://obsidian.md', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'iframe' } }, cross, async () => { nextCalls++ })
+      expect(cross.statusCode).toBe(200)
+      expect(nextCalls).toBe(0)
+      // HEAD：同状态同头，但不写 body
+      const head = fakeResponse()
+      await handler({ method: 'HEAD', url: '/?token=TK3&ob=1', headers: trusted }, head, async () => { nextCalls++ })
+      expect(head.statusCode).toBe(200)
+      expect(head.ended).toBe(true)
+      expect(head.body).toBeUndefined()
+      expect(nextCalls).toBe(0)
+      // 回归红线：无 ob=1（浏览器 303 流程）、token 不符、非根路径、非 GET/HEAD、伪造 Host、缺 Host 都交回后继
+      for (const [req] of [
+        [{ method: 'GET', url: '/?token=TK3', headers: trusted }],
+        [{ method: 'GET', url: '/?token=OTHER&ob=1', headers: trusted }],
+        [{ method: 'GET', url: '/api/session/list?token=TK3&ob=1', headers: trusted }],
+        [{ method: 'POST', url: '/?token=TK3&ob=1', headers: trusted }],
+        [{ method: 'GET', url: '/?token=TK3&ob=1', headers: { host: 'evil.test' } }],
+        [{ method: 'GET', url: '/?token=TK3&ob=1', headers: {} }],
+      ] as [{ method: string; url: string; headers: Record<string, string> }][]) {
+        const skipped = fakeResponse()
+        await handler(req, skipped, async () => { nextCalls++ })
+        expect(skipped.headersSent).toBe(false)
+      }
+      expect(nextCalls).toBe(6)
+    })
+
+    it('取 token 的时序：收集器比桥接晚就绪时，靠启动广播 entry-url 二次收集后仍装上（0.3.0 实测时序）', async () => {
+      // 实测：桥接在 patch 层、比 web 组合先 apply，激活瞬间 `webserver/entry-url` 上还没有 token
+      // 插件的收集器（entries=0）。这里复刻该时序：首次 emit 收集器未就绪 → 不装、不闲；
+      // 等 CLI 广播 entry-url（=就绪信号）后在本轮 emit 结束重取一次。
+      let ready = false
+      const { authorize, request, entryUrl } = await activate(() => ready)
+      expect(authorize).toHaveLength(0)
+      expect(request).toHaveLength(0)
+      expect(entryUrl).toHaveLength(1)
+      ready = true
+      entryUrl[0]('http://127.0.0.1:3081', [])
+      // 就绪信号里不能同步再收集（token 插件的监听器排在本插件之后），转 microtask 后成功
+      await new Promise<void>((resolve) => { queueMicrotask(() => resolve()) })
+      await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+      expect(authorize).toHaveLength(1)
+      expect(request).toHaveLength(1)
+    })
+  })
   it('v2.9.0 embedFrameUrl(launchUrl, fallbackOrigin)：有启动链接加 ob=1；无链接回落到 fallbackOrigin + "/"', () => {
     expect(embedFrameUrl('', 'http://127.0.0.1:3080')).toBe('http://127.0.0.1:3080/')
     expect(embedFrameUrl('  ', 'http://127.0.0.1:3080')).toBe('http://127.0.0.1:3080/')
