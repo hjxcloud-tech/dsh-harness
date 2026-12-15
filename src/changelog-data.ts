@@ -50,8 +50,8 @@ export const PLUGIN_CHANGELOG: ChangelogEntry[] = [
         '**Waiting and prompt UI unified**: install, update, reinstall, backup/repair and stopping processes now show the current stage, progress and elapsed time, keeping the failure reason and next step; reinstall uses its own stages and opens a result dialog; the install-path dialog can be cancelled with Esc without hanging; the asleep panel shows the real reason, and “Wake it up” starts once even when auto-start is off',
       ],
       [
-        '**README 与商店描述改称「Obsidian 里的 DSH 管理器与连接器」**，更直接地说明运行、连接、托管与双向桥接能力',
-        '**README and store description now call it a DSH manager & connector for Obsidian**, stating more directly that it runs, connects, manages and bridges DSH',
+        '**README 与商店描述改称「Obsidian 里的 DSH 管理器与桥接器」**，更直接地说明运行、连接、托管与双向桥接能力',
+        '**README and store description now call it a DSH manager & bridge for Obsidian**, stating more directly that it runs, connects, manages and bridges DSH',
       ],
       [
         '**修复 HTTPS 证书链误报**：连接诊断把「leaf 自签」与「私有 CA 签发但未提供 CA」分开提示，明确插件自校验只读设置里的 PEM、不读系统信任库；新增可选的「CA 证书 PEM 路径」，mkcert 等 leaf / rootCA 分离场景无需再手工拼 fullchain',
