@@ -53,6 +53,10 @@ export const PLUGIN_CHANGELOG: ChangelogEntry[] = [
         '**README 与商店描述改称「Obsidian 里的 DSH 管理器与连接器」**，更直接地说明运行、连接、托管与双向桥接能力',
         '**README and store description now call it a DSH manager & connector for Obsidian**, stating more directly that it runs, connects, manages and bridges DSH',
       ],
+      [
+        '**修复 HTTPS 证书链误报**：连接诊断把「leaf 自签」与「私有 CA 签发但未提供 CA」分开提示，明确插件自校验只读设置里的 PEM、不读系统信任库；新增可选的「CA 证书 PEM 路径」，mkcert 等 leaf / rootCA 分离场景无需再手工拼 fullchain',
+        '**Fixed misleading HTTPS chain errors**: the connection test now distinguishes a self-signed leaf from a private-CA leaf without a CA anchor, and states that the plugin’s own check reads the PEMs in Settings rather than the OS trust store; a new optional “CA certificate PEM path” removes the need to concatenate a fullchain manually for mkcert-style leaf/rootCA pairs',
+      ],
     ],
   },
   {

@@ -60,6 +60,24 @@ describe('v2.9.0 新键（serviceHost / serviceScheme / tlsCertPath / tlsKeyPath
     expect(endpointFromSettings({ ...base, serviceScheme: 'https', tlsCertPath: '   ' }).caCertPath).toBeUndefined()
   })
 
+  it('v3.2.0 独立 CA 路径 tlsCaPath trim；http 下不携带；https 下进 trustCaPath（可与 tlsCertPath 分离）', () => {
+    expect(endpointFromSettings({ ...base, serviceScheme: 'http', tlsCaPath: ' root.pem ' })).toEqual({
+      scheme: 'http',
+      host: DEFAULT_SERVICE_HOST,
+      port: 3080,
+    })
+    expect(
+      endpointFromSettings({ ...base, serviceScheme: 'https', tlsCertPath: ' leaf.pem ', tlsCaPath: ' root.pem ' }),
+    ).toEqual({
+      scheme: 'https',
+      host: DEFAULT_SERVICE_HOST,
+      port: 3080,
+      caCertPath: 'leaf.pem',
+      trustCaPath: 'root.pem',
+    })
+    expect(endpointFromSettings({ ...base, serviceScheme: 'https', tlsCaPath: '   ' }).trustCaPath).toBeUndefined()
+  })
+
   it('端口脏值夹紧 1..65535（旧行为不变）', () => {
     expect(endpointFromSettings({ port: 0 }).port).toBe(1)
     expect(endpointFromSettings({ port: 70000 }).port).toBe(65535)

@@ -121,14 +121,29 @@ describe('endpointFromSettings（设置片段 → 端点）', () => {
     expect(endpointFromSettings({ port: Number.NaN }).port).toBe(3080)
   })
 
-  it('host 非法回退默认；scheme 仅 https 生效；TLS 路径仅 https 且非空时进 caCertPath', () => {
+  it('host 非法回退默认；scheme 仅 https 生效；TLS 证书/CA 路径仅 https 且非空时进 caCertPath / trustCaPath', () => {
     expect(endpointFromSettings({ port: 3080, serviceHost: 'http://x' }).host).toBe(DEFAULT_SERVICE_HOST)
     expect(endpointFromSettings({ port: 3080, serviceHost: '::1' }).host).toBe('::1')
     expect(endpointFromSettings({ port: 3080, serviceScheme: 'HTTPS' }).scheme).toBe('https')
     expect(endpointFromSettings({ port: 3080, serviceScheme: 'ftp' }).scheme).toBe('http')
-    expect(endpointFromSettings({ port: 3080, serviceScheme: 'http', tlsCertPath: 'ca.pem' }).caCertPath).toBeUndefined()
+    expect(endpointFromSettings({ port: 3080, serviceScheme: 'http', tlsCertPath: 'ca.pem', tlsCaPath: 'root.pem' })).toEqual({
+      scheme: 'http',
+      host: DEFAULT_SERVICE_HOST,
+      port: 3080,
+    })
     expect(endpointFromSettings({ port: 8443, serviceScheme: 'https', tlsCertPath: '  D:\\certs\\ca.pem  ' }).caCertPath).toBe('D:\\certs\\ca.pem')
     expect(endpointFromSettings({ port: 8443, serviceScheme: 'https' }).caCertPath).toBeUndefined()
+    expect(
+      endpointFromSettings({ port: 8443, serviceScheme: 'https', tlsCertPath: 'leaf.pem', tlsCaPath: '  D:\\certs\\rootCA.pem  ' }),
+    ).toEqual({
+      scheme: 'https',
+      host: DEFAULT_SERVICE_HOST,
+      port: 8443,
+      caCertPath: 'leaf.pem',
+      trustCaPath: 'D:\\certs\\rootCA.pem',
+    })
+    expect(endpointFromSettings({ port: 8443, serviceScheme: 'https', tlsCaPath: ' root.pem ' }).trustCaPath).toBe('root.pem')
+    expect(endpointFromSettings({ port: 8443, serviceScheme: 'https', tlsCaPath: '   ' }).trustCaPath).toBeUndefined()
   })
 })
 
@@ -222,11 +237,14 @@ describe('testEndpoint（测试辅助构造器）', () => {
 
 describe('tlsErrorKind（证书错误分类：供外壳层选可读文案）', () => {
   const withCode = (code: string, message = 'boom'): Error => Object.assign(new Error(message), { code })
-  it('未受信任类：自签名 / 链路不可验证 / 缺签发者', () => {
+  it('未受信任类：自签单证书（DEPTH_ZERO）', () => {
     expect(tlsErrorKind(withCode('DEPTH_ZERO_SELF_SIGNED_CERT'))).toBe('untrusted')
-    expect(tlsErrorKind(withCode('SELF_SIGNED_CERT_IN_CHAIN'))).toBe('untrusted')
-    expect(tlsErrorKind(withCode('UNABLE_TO_VERIFY_LEAF_SIGNATURE'))).toBe('untrusted')
-    expect(tlsErrorKind(withCode('UNABLE_TO_GET_ISSUER_CERT_LOCALLY'))).toBe('untrusted')
+  })
+  it('证书链类：leaf 由未受信 CA 签发（SELF_SIGNED_CERT_IN_CHAIN / UNABLE_TO_VERIFY_LEAF_SIGNATURE / 缺签发者）', () => {
+    expect(tlsErrorKind(withCode('SELF_SIGNED_CERT_IN_CHAIN'))).toBe('chain')
+    expect(tlsErrorKind(withCode('UNABLE_TO_VERIFY_LEAF_SIGNATURE'))).toBe('chain')
+    expect(tlsErrorKind(withCode('UNABLE_TO_GET_ISSUER_CERT_LOCALLY'))).toBe('chain')
+    expect(tlsErrorKind(new Error('unable to verify the first certificate'))).toBe('chain')
   })
   it('SAN 不含地址 / 过期', () => {
     expect(tlsErrorKind(withCode('ERR_TLS_CERT_ALTNAME_INVALID', 'Hostname/IP does not match certificate'))).toBe('altname')
@@ -443,5 +461,140 @@ describe('endpointRequest https（证书路径 / 严格校验）', () => {
       // 外壳层据此归类到「证书未受信任」文案
       expect(tlsErrorKind(err)).toBe('untrusted')
     })
+  })
+})
+
+describe.skipIf(!OPENSSL_AVAILABLE)('endpointRequest https：leaf / 独立 CA 分离（mkcert 同形）', () => {
+  let dir = ''
+  let caPath = ''
+  let leafPath = ''
+  let fullchainPath = ''
+  let httpsServer: HttpsServer | null = null
+  let httpsPort = 0
+
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'dsh-tls-chain-test-'))
+    caPath = join(dir, 'rootCA.pem')
+    const caKeyPath = join(dir, 'rootCA.key')
+    leafPath = join(dir, 'cert.pem')
+    const leafKeyPath = join(dir, 'key.pem')
+    fullchainPath = join(dir, 'fullchain.pem')
+    const caCnf = join(dir, 'ca.cnf')
+    const leafCnf = join(dir, 'leaf.cnf')
+    writeFileSync(
+      caCnf,
+      [
+        '[ req ]',
+        'distinguished_name = dn',
+        'x509_extensions = v3_ca',
+        'prompt = no',
+        '',
+        '[ dn ]',
+        'CN = DSH Test Root CA',
+        '',
+        '[ v3_ca ]',
+        'basicConstraints = critical,CA:TRUE',
+        'keyUsage = critical,keyCertSign,cRLSign',
+        'subjectKeyIdentifier = hash',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    writeFileSync(
+      leafCnf,
+      [
+        '[ req ]',
+        'distinguished_name = dn',
+        'prompt = no',
+        '',
+        '[ dn ]',
+        'CN = 127.0.0.1',
+        '',
+        '[ v3_req ]',
+        'basicConstraints = critical,CA:FALSE',
+        'keyUsage = critical,digitalSignature,keyEncipherment',
+        'extendedKeyUsage = serverAuth',
+        'subjectAltName = @alt_names',
+        '',
+        '[ alt_names ]',
+        'IP.1 = 127.0.0.1',
+        'DNS.1 = localhost',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    // 1) 自建根 CA；2) 用 CA 签发 leaf；3) 拼一份 fullchain（leaf + CA）作现有规避方式对照。
+    execFileSync(
+      'openssl',
+      ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', caKeyPath, '-out', caPath, '-days', '36500', '-config', caCnf],
+      { stdio: 'ignore', timeout: 60000 },
+    )
+    const csrPath = join(dir, 'leaf.csr')
+    execFileSync(
+      'openssl',
+      ['req', '-newkey', 'rsa:2048', '-nodes', '-keyout', leafKeyPath, '-out', csrPath, '-config', leafCnf],
+      { stdio: 'ignore', timeout: 60000 },
+    )
+    execFileSync(
+      'openssl',
+      [
+        'x509', '-req', '-in', csrPath, '-CA', caPath, '-CAkey', caKeyPath, '-CAcreateserial',
+        '-out', leafPath, '-days', '36500', '-extfile', leafCnf, '-extensions', 'v3_req',
+      ],
+      { stdio: 'ignore', timeout: 60000 },
+    )
+    writeFileSync(fullchainPath, `${readFileSync(leafPath, 'utf8')}\n${readFileSync(caPath, 'utf8')}`, 'utf8')
+    // 服务端只发 leaf（与 DSH --tls-cert 只给 leaf 一致）；信任根由客户端单独提供。
+    httpsServer = createHttpsServer({ cert: readFileSync(leafPath), key: readFileSync(leafKeyPath) }, (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/plain' })
+      res.end('secure-chain')
+    })
+    httpsPort = await listen(httpsServer)
+  })
+
+  afterAll(async () => {
+    if (httpsServer !== null) await new Promise<void>((resolve) => httpsServer?.close(() => resolve()))
+    if (dir !== '') rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('只把 leaf 当校验锚点（旧行为，mkcert cert.pem）→ 链校验失败，归类为 chain', async () => {
+    const ep: ServiceEndpoint = { scheme: 'https', host: '127.0.0.1', port: httpsPort, caCertPath: leafPath }
+    const err = await endpointRequest(ep, { path: '/', method: 'GET', timeoutMs: 3000 }).then(
+      () => null,
+      (e: Error & { code?: string }) => e,
+    )
+    expect(err).not.toBeNull()
+    expect(tlsErrorKind(err)).toBe('chain')
+  })
+
+  it('独立 CA 路径（trustCaPath=rootCA.pem）→ 严格校验通过，返回 200（mkcert 场景无需手工拼 fullchain）', async () => {
+    const ep: ServiceEndpoint = {
+      scheme: 'https',
+      host: '127.0.0.1',
+      port: httpsPort,
+      caCertPath: leafPath,
+      trustCaPath: caPath,
+    }
+    const res = await endpointRequest(ep, { path: '/', method: 'GET', timeoutMs: 3000 })
+    expect(res.status).toBe(200)
+    expect(res.text).toBe('secure-chain')
+  })
+
+  it('trustCaPath 优先于 caCertPath：caCertPath 仅作 DSH 证书路径时不会阻挡校验', async () => {
+    const ep: ServiceEndpoint = {
+      scheme: 'https',
+      host: '127.0.0.1',
+      port: httpsPort,
+      caCertPath: join(dir, 'server-leaf-not-readable-by-client.pem'),
+      trustCaPath: caPath,
+    }
+    const res = await endpointRequest(ep, { path: '/', method: 'GET', timeoutMs: 3000 })
+    expect(res.status).toBe(200)
+  })
+
+  it('旧规避方式 fullchain（leaf + CA 同文件）仍通过', async () => {
+    const ep: ServiceEndpoint = { scheme: 'https', host: '127.0.0.1', port: httpsPort, caCertPath: fullchainPath }
+    const res = await endpointRequest(ep, { path: '/', method: 'GET', timeoutMs: 3000 })
+    expect(res.status).toBe(200)
   })
 })

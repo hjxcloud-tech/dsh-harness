@@ -24,8 +24,13 @@ export interface ServiceEndpoint {
   /** 无方括号、无 zone、小写；默认 '127.0.0.1' */
   host: string
   port: number
-  /** 仅 https 使用：证书链 PEM 路径，用于 Node 侧校验（也可填签发它的 CA） */
+  /** 仅 https 使用：HTTPS 证书 PEM 路径（DSH `--tls-cert`；未填独立 CA 时也作插件校验锚点） */
   caCertPath?: string
+  /**
+   * 仅 https 使用：独立 CA 证书 PEM 路径（可选）。只用于插件自身 HTTPS 校验，不传给 DSH；
+   * 非空时优先于 `caCertPath` 作为校验锚点（适配 mkcert 等 leaf / rootCA 分离场景）。
+   */
+  trustCaPath?: string
 }
 
 /** 默认服务地址（回环 IPv4）；host 归一失败时一律回退到它。 */
@@ -124,23 +129,28 @@ function clampPort(port: number): number {
 /**
  * 设置片段 → 端点（唯一归一出入口）：
  * 端口夹紧 1..65535；host 非法回退 127.0.0.1；scheme 仅 `https` 生效、其余按 http；
- * TLS 证书路径仅 https 且非空时进 `caCertPath`（http 下不携带，避免陈旧路径误导）。
+ * TLS 证书/CA 路径仅 https 且非空时进 `caCertPath` / `trustCaPath`（http 下不携带，避免陈旧路径误导）。
  */
 export function endpointFromSettings(s: {
   port: number
   serviceHost?: string
   serviceScheme?: string
   tlsCertPath?: string
+  tlsCaPath?: string
 }): ServiceEndpoint {
   const check = normalizeServiceHost(s.serviceHost ?? '')
   const scheme: ServiceScheme = String(s.serviceScheme ?? '').trim().toLowerCase() === 'https' ? 'https' : 'http'
   const caCertPath = String(s.tlsCertPath ?? '').trim()
+  const trustCaPath = String(s.tlsCaPath ?? '').trim()
   const ep: ServiceEndpoint = {
     scheme,
     host: check.ok ? check.host : DEFAULT_SERVICE_HOST,
     port: clampPort(s.port),
   }
-  if (scheme === 'https' && caCertPath !== '') ep.caCertPath = caCertPath
+  if (scheme === 'https') {
+    if (caCertPath !== '') ep.caCertPath = caCertPath
+    if (trustCaPath !== '') ep.trustCaPath = trustCaPath
+  }
   return ep
 }
 
@@ -319,7 +329,7 @@ function caPemOf(path: string): Buffer {
  * Node http/https 请求（插件 Node 侧**唯一** HTTP(S) 出口）。
  *
  * - 按 `ep.scheme` 选 `node:http` / `node:https` 模块；
- * - https：`ca` 取 `ep.caCertPath` 的 PEM（也可填签发它的 CA），`rejectUnauthorized: true` 严格校验，
+ * - https：`ca` 优先取 `ep.trustCaPath`（独立 CA），否则取 `ep.caCertPath`（证书文件）；`rejectUnauthorized: true` 严格校验，
  *   不提供「跳过校验」开关；未填 PEM 时按系统信任根校验（公信证书场景）；
  * - Host 头为 `<host>:<port>`（IPv6 自动带方括号）；
  * - 错误统一包成 Error，`message` 里保留原始 `err.code`（如 `DEPTH_ZERO_SELF_SIGNED_CERT`），
@@ -363,12 +373,12 @@ export function endpointRequest(ep: ServiceEndpoint, req: EndpointRequest): Prom
     let client: ReturnType<typeof nodeHttpRequest>
     try {
       if (ep.scheme === 'https') {
-        const certPath = String(ep.caCertPath ?? '').trim()
+        const trustPath = String(ep.trustCaPath ?? '').trim() || String(ep.caCertPath ?? '').trim()
         // 未填 PEM 时按系统信任根校验（公信证书场景）；填了则用它做校验锚点
         const tlsOptions = { ...baseOptions, rejectUnauthorized: true }
-        client = certPath === ''
+        client = trustPath === ''
           ? nodeHttpsRequest(tlsOptions, onResponse)
-          : nodeHttpsRequest({ ...tlsOptions, ca: caPemOf(certPath) }, onResponse)
+          : nodeHttpsRequest({ ...tlsOptions, ca: caPemOf(trustPath) }, onResponse)
       } else {
         client = nodeHttpRequest(baseOptions, onResponse)
       }
@@ -391,13 +401,13 @@ export function endpointRequest(ep: ServiceEndpoint, req: EndpointRequest): Prom
 }
 
 /**
- * TLS 证书错误分类（纯函数，不依赖 i18n）：把 Node 的原始 code 归到产品要求的三种可读文案
- * （证书未受信任 / SAN 不含该地址 / 证书过期）或 other；非 TLS 证书错误返回 'none'。
+ * TLS 证书错误分类（纯函数，不依赖 i18n）：把 Node 的原始 code 归到可读文案
+ * （证书未受信任 / 证书链未受信任 / SAN 不含该地址 / 证书过期）或 other；非 TLS 证书错误返回 'none'。
  *
  * 为什么单独导出：endpointRequest 只保留原始 `err.code`（不吞细节），文案由外壳层（设置页/Notice）
  * 按本函数的分类取 i18n 键，避免核心模块为一个错误串反向依赖 UI 文案。
  */
-export type TlsErrorKind = 'untrusted' | 'altname' | 'expired' | 'other' | 'none'
+export type TlsErrorKind = 'untrusted' | 'chain' | 'altname' | 'expired' | 'other' | 'none'
 
 export function tlsErrorKind(err: unknown): TlsErrorKind {
   const e = (err ?? {}) as { code?: unknown; message?: unknown }
@@ -407,10 +417,13 @@ export function tlsErrorKind(err: unknown): TlsErrorKind {
   if (/CERT_HAS_EXPIRED|CERT_NOT_YET_VALID|certificate has expired|certificate is not yet valid/i.test(hay)) return 'expired'
   if (/ERR_TLS_CERT_ALTNAME_INVALID|altnames?\/IP|does not match the certificate/i.test(hay)) return 'altname'
   if (
-    /DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT|certificate chain|self[- ]signed certificate/i.test(
+    /SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT|unable to verify the first certificate|certificate chain/i.test(
       hay,
     )
   ) {
+    return 'chain'
+  }
+  if (/DEPTH_ZERO_SELF_SIGNED_CERT|self[- ]signed certificate/i.test(hay)) {
     return 'untrusted'
   }
   if (/TLS|SSL|certificate/i.test(hay)) return 'other'
@@ -419,7 +432,7 @@ export function tlsErrorKind(err: unknown): TlsErrorKind {
 
 /**
  * 连接失败分类（v2.9.0，纯函数）：「测试连接」按钮把底层错误归到 refused / timeout / tls / other，
- * TLS 再细分为 untrusted / altname / expired / other（文案由设置页按 {@link TlsErrorKind} 取 i18n 键）。
+ * TLS 再细分为 untrusted / chain / altname / expired / other（文案由设置页按 {@link TlsErrorKind} 取 i18n 键）。
  *
  * 输入可以是 {@link endpointRequest} reject 出来的 Error（message 里带 `(code=…)`），
  * 也可以是 Node 原始错误对象 —— 两者都只看 code/message 文本，不做类型判断。

@@ -131,10 +131,11 @@ describe('词典机检（双语齐全 + 占位符一致，v2.6.0 批量新增文
       'settings.host.title', 'settings.host.desc', 'settings.host.invalid', 'settings.host.lanWarn',
       'settings.scheme.title', 'settings.scheme.desc', 'settings.scheme.http', 'settings.scheme.https',
       'settings.tlsCert.title', 'settings.tlsCert.desc', 'settings.tlsKey.title', 'settings.tlsKey.desc',
+      'settings.tlsCa.title', 'settings.tlsCa.desc', 'settings.tlsCa.placeholder',
       'settings.tls.trustHint', 'settings.tls.missingWarn', 'settings.tls.needPair',
       'settings.section.service.desc',
       'settings.conn.title', 'settings.conn.test', 'settings.conn.testing', 'settings.conn.ok', 'settings.conn.http',
-      'settings.conn.refused', 'settings.conn.timeout', 'settings.conn.tlsUntrusted', 'settings.conn.tlsAltname',
+      'settings.conn.refused', 'settings.conn.timeout', 'settings.conn.tlsUntrusted', 'settings.conn.tlsChainUntrusted', 'settings.conn.tlsAltname',
       'settings.conn.tlsExpired', 'settings.conn.tlsOther', 'settings.conn.other',
       'settings.command.hint.endpoint', 'diag.endpoint',
     ]) {
@@ -238,7 +239,7 @@ describe('v2.9.1 远程访问配置 / 手机远程访问示例 / 恢复默认（
       'mobile.intro.steps': 4,
       'mobile.done.ios': 6,
       'mobile.done.android': 5,
-      'reset.body': 6,
+      'reset.body': 7,
     }
     for (const [key, count] of Object.entries(expected)) {
       const pair = i18nPair(key)

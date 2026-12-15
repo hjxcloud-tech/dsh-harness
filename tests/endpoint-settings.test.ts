@@ -139,7 +139,8 @@ describe('v2.9.0 「测试连接」失败分类（classifyConnectFailure + tlsEr
 
   it('TLS 证书错误按 tlsErrorKind 细分（未受信任 / SAN 不匹配 / 过期 / 其它）', () => {
     expect(classifyConnectFailure(withCode('DEPTH_ZERO_SELF_SIGNED_CERT'))).toEqual({ kind: 'tls', tls: 'untrusted' })
-    expect(classifyConnectFailure(withCode('UNABLE_TO_VERIFY_LEAF_SIGNATURE'))).toEqual({ kind: 'tls', tls: 'untrusted' })
+    expect(classifyConnectFailure(withCode('SELF_SIGNED_CERT_IN_CHAIN'))).toEqual({ kind: 'tls', tls: 'chain' })
+    expect(classifyConnectFailure(withCode('UNABLE_TO_VERIFY_LEAF_SIGNATURE'))).toEqual({ kind: 'tls', tls: 'chain' })
     expect(classifyConnectFailure(withCode('ERR_TLS_CERT_ALTNAME_INVALID'))).toEqual({ kind: 'tls', tls: 'altname' })
     expect(classifyConnectFailure(withCode('CERT_HAS_EXPIRED'))).toEqual({ kind: 'tls', tls: 'expired' })
     expect(classifyConnectFailure(withCode('ERR_SSL_WRONG_VERSION_NUMBER'))).toEqual({ kind: 'tls', tls: 'other' })

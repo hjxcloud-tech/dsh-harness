@@ -804,6 +804,8 @@ export default class DshHarnessPlugin extends Plugin {
       this.settings.serviceScheme = 'https'
       this.settings.tlsCertPath = result.certPath
       this.settings.tlsKeyPath = result.keyPath
+      // 自签单证书本身即校验锚点；清掉之前可能设置的独立 CA，避免旧 CA 与新证书不匹配
+      this.settings.tlsCaPath = ''
       await this.saveSettings()
       this.reconfigureService()
       refreshSettingTab(this.settingsTab)
@@ -817,7 +819,7 @@ export default class DshHarnessPlugin extends Plugin {
 
   /**
    * 「远程访问配置 · 恢复默认端点」（v2.9.1，§11；v2.9.3 起自动重启并刷新面板）：
-   * 四项回退为 127.0.0.1 / http / 清空两个 TLS 路径，落盘、重建 ServiceManager，然后**自动重启服务**
+   * 回退为 127.0.0.1 / http / 清空证书、私钥与独立 CA 路径，落盘、重建 ServiceManager，然后**自动重启服务**
    * 并刷新面板——旧实例仍绑在局域网 IP 上，不重启的话面板/浏览器看到的还是旧地址。
    * **不删除**证书文件与桌面 `rootCA.pem`，也不撤销系统/手机里已安装的证书信任。
    * 外部浏览器里**已经打开**的页面无法由插件改写 URL，需用户手动关闭后重新打开。
@@ -3107,6 +3109,7 @@ export default class DshHarnessPlugin extends Plugin {
     this.settings.serviceScheme = String(this.settings.serviceScheme ?? '').trim().toLowerCase() === 'https' ? 'https' : 'http'
     this.settings.tlsCertPath = String(this.settings.tlsCertPath ?? '').trim()
     this.settings.tlsKeyPath = String(this.settings.tlsKeyPath ?? '').trim()
+    this.settings.tlsCaPath = String(this.settings.tlsCaPath ?? '').trim()
     // v2.8.4：适配提示框全部取消 ⇒ 「启动时检查适配」开关与弹窗冷却台账都没有读者了。
     // data.json 里残留的这两个键必须显式清掉——`{...DEFAULT_SETTINGS, ...data}` 会把它们原样带回，
     // 并随下一次 saveSettings 永久留在盘上，让"已删除的设置项"在文件里阴魂不散。

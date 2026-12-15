@@ -79,6 +79,7 @@ jobs:
           - Redesigned settings: Basic Setup → Quick actions → Bridge → Service runtime; zoom and bottom padding move into Basic Setup; Service runtime is ordered Startup behavior → Startup command → Service endpoint, with auto-start / detached process / startup timeout first and applied immediately without interrupting tasks; remote access is merged into the service endpoint card and reuses the current port; sections use cards with trimmed copy
           - Unified waiting and prompt dialogs: current stage, progress and elapsed time; failure reason and next step; a reinstall result dialog; Esc-safe install-path dialog; the asleep panel shows the real reason
           - README and store description now describe the plugin as a DSH manager & connector for Obsidian
+          - Fixed misleading HTTPS chain errors: self-signed leaf vs private-CA leaf without an anchor are now distinguished, the plugin's own TLS check is described as reading the PEMs in Settings (not the OS trust store), and an optional CA certificate PEM path removes the need to build fullchain files by hand for mkcert-style leaf/rootCA pairs
           - Removed the standalone Session repair and AED for DSH entries
 
           Features:

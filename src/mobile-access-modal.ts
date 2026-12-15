@@ -218,6 +218,7 @@ export class MobileAccessResetModal extends Modal {
     private readonly opts: {
       certPath: string
       keyPath: string
+      caPath: string
       onConfirm: () => void | Promise<void>
     },
   ) {
@@ -231,6 +232,7 @@ export class MobileAccessResetModal extends Modal {
     addParagraphs(contentEl, 'reset.body', {
       cert: this.opts.certPath !== '' ? this.opts.certPath : t('err.unknown'),
       key: this.opts.keyPath !== '' ? this.opts.keyPath : t('err.unknown'),
+      ca: this.opts.caPath !== '' ? this.opts.caPath : t('reset.caUnset'),
     }, 'dsh-modal-detail')
     new Setting(contentEl)
       .addButton((b) => b.setButtonText(t('modal.cancel')).onClick(() => this.close()))

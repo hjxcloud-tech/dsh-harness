@@ -9,7 +9,7 @@ import { MobileAccessHelpModal, MobileAccessIntroModal, MobileAccessResetModal }
 import { applyLocale, t, type LanguageSetting } from './i18n'
 import { installModeFor, type BridgeInputMode, normalizeBridgeInputMode, type BridgeToObsidianMode } from './bridge-mode'
 import { isReservedProfile, normalizeProfile, nonWebProfileInCommand, VALID_PROFILE_RE } from './profile'
-import { DEFAULT_SERVICE_HOST, endpointFromSettings, endpointLabel, hostFlagInCommand, httpsSwitchNeedsPair, isLoopbackHost, normalizeServiceHost, tlsErrorKind, type ServiceScheme } from './service-endpoint'
+import { DEFAULT_SERVICE_HOST, endpointFromSettings, endpointLabel, hasTlsFlagsInCommand, hostFlagInCommand, httpsSwitchNeedsPair, isLoopbackHost, normalizeServiceHost, tlsErrorKind, type ServiceScheme } from './service-endpoint'
 import { DEFAULT_UPDATE_CHANNEL, normalizeUpdateChannel, type UpdateChannel } from './updater'
 import { markDestructive, refreshSettingTab, showSliderValueBubble } from './ui-compat'
 import { shortenHomePath } from './dsh-home'
@@ -30,10 +30,15 @@ export interface DshPluginSettings {
   serviceHost: string
   /** v2.9.0：连接协议；https 需 tlsCertPath + tlsKeyPath 成对（DSH ≥ 0.2.1-rc.2 原生 TLS）。 */
   serviceScheme: ServiceScheme
-  /** v2.9.0：TLS 证书 PEM **文件路径**（https 时作插件 Node 侧校验锚点，也可填签发它的 CA）。 */
+  /** v2.9.0：TLS 证书 PEM **文件路径**（https 时作 DSH `--tls-cert`；未填独立 CA 时也作插件校验锚点）。 */
   tlsCertPath: string
   /** v2.9.0：TLS 私钥 PEM **文件路径**（仅用于给插件生成的默认命令追加 `--tls-key`）。 */
   tlsKeyPath: string
+  /**
+   * v3.2.0：独立 CA 证书 PEM **文件路径**（可选）。仅用于插件自身 HTTPS 校验，不传给 DSH；
+   * 适配 mkcert 等 leaf 与 rootCA 分离的证书；留空＝沿用 tlsCertPath 作校验锚点。
+   */
+  tlsCaPath: string
   startupCommand: string
   startupCwd: string
   /**
@@ -113,6 +118,7 @@ export const DEFAULT_SETTINGS: DshPluginSettings = {
   serviceScheme: 'http',
   tlsCertPath: '',
   tlsKeyPath: '',
+  tlsCaPath: '',
   startupCommand: '',
   startupCwd: '',
   dshHome: '',
@@ -142,25 +148,26 @@ export const DEFAULT_SETTINGS: DshPluginSettings = {
 /** 自动检查节流允许的最小间隔（小时）：防止填 0 变成每次启动都联网。 */
 export const MIN_AUTO_CHECK_HOURS = 1
 
-/** v2.9.1：远程访问配置会整体覆盖的四项端点设置。 */
-export type EndpointSettings = Pick<DshPluginSettings, 'serviceHost' | 'serviceScheme' | 'tlsCertPath' | 'tlsKeyPath'>
+/** v2.9.1：远程访问配置会整体覆盖的四项端点设置 + 清空独立 CA 路径（v3.2.0）。 */
+export type EndpointSettings = Pick<DshPluginSettings, 'serviceHost' | 'serviceScheme' | 'tlsCertPath' | 'tlsKeyPath' | 'tlsCaPath'>
 
 /**
- * 「恢复默认」的四项回退（纯函数，§11）：回环地址 + http + 清空两个 TLS 路径。
+ * 「恢复默认」的回退（纯函数，§11）：回环地址 + http + 清空 TLS 证书/私钥/CA 路径。
  * **只回退设置**——证书文件、桌面 rootCA.pem、系统与手机里已安装的证书信任都不动；
  * 落盘、重建 ServiceManager 与刷新设置页由 `main.resetMobileAccessSettings()` 负责。
  */
 export function resetEndpointSettings(): EndpointSettings {
-  return { serviceHost: DEFAULT_SERVICE_HOST, serviceScheme: 'http', tlsCertPath: '', tlsKeyPath: '' }
+  return { serviceHost: DEFAULT_SERVICE_HOST, serviceScheme: 'http', tlsCertPath: '', tlsKeyPath: '', tlsCaPath: '' }
 }
 
-/** 当前四项是否已经是默认值（决定「恢复默认」按钮是弹确认框还是直接 Notice）。 */
+/** 当前端点设置是否已经是默认值（决定「恢复默认」按钮是弹确认框还是直接 Notice）。 */
 export function isDefaultEndpointSettings(s: EndpointSettings): boolean {
   return (
     s.serviceHost === DEFAULT_SERVICE_HOST &&
     s.serviceScheme === 'http' &&
     s.tlsCertPath.trim() === '' &&
-    s.tlsKeyPath.trim() === ''
+    s.tlsKeyPath.trim() === '' &&
+    s.tlsCaPath.trim() === ''
   )
 }
 
@@ -180,7 +187,7 @@ export interface ServiceConnectionResult {
 /**
  * 「测试连接」结果 → 可读文案（设置页 Notice 用）。
  *
- * TLS 失败按 `tlsErrorKind` 细分成「未受信任 / SAN 不含该地址 / 已过期」三条不同提示，
+ * TLS 失败按 `tlsErrorKind` 细分成「未受信任 / 证书链未受信任 / SAN 不含该地址 / 已过期」四条不同提示，
  * 并附上原始 code（如 `DEPTH_ZERO_SELF_SIGNED_CERT`）——README 故障排查表就是按 code 对照写的。
  */
 function connectionTestMessage(result: ServiceConnectionResult, addr: string): string {
@@ -198,6 +205,7 @@ function connectionTestMessage(result: ServiceConnectionResult, addr: string): s
     case 'tls': {
       const code = /code=([A-Z0-9_]+)/.exec(result.detail)?.[1] ?? 'TLS'
       const tlsKind = tlsErrorKind({ message: result.detail })
+      if (tlsKind === 'chain') return t('settings.conn.tlsChainUntrusted', { addr, code })
       if (tlsKind === 'untrusted') return t('settings.conn.tlsUntrusted', { addr, code })
       if (tlsKind === 'altname') return t('settings.conn.tlsAltname', { addr, code })
       if (tlsKind === 'expired') return t('settings.conn.tlsExpired', { addr, code })
@@ -742,6 +750,7 @@ export class DshSettingTab extends PluginSettingTab {
           new MobileAccessResetModal(this.app, {
             certPath: this.plugin.settings.tlsCertPath,
             keyPath: this.plugin.settings.tlsKeyPath,
+            caPath: this.plugin.settings.tlsCaPath,
             onConfirm: async () => {
               await this.plugin.resetMobileAccessSettings()
               new Notice(t('reset.done'), 8000)
@@ -877,6 +886,25 @@ export class DshSettingTab extends PluginSettingTab {
         }),
       )
 
+    // v3.2.0：独立 CA 路径（可选）——解决 mkcert 等 leaf / rootCA 分离场景；仅用于插件自身 HTTPS 校验
+    new Setting(serviceEndpointCard)
+      .setName(t('settings.tlsCa.title'))
+      .setDesc(t('settings.tlsCa.desc'))
+      .addText((tEl) =>
+        tEl
+          .setPlaceholder(t('settings.tlsCa.placeholder'))
+          .setValue(this.plugin.settings.tlsCaPath)
+          .onChange((v) => {
+            this.plugin.settings.tlsCaPath = v.trim()
+            this.scheduleSave(() => {
+              void this.plugin.saveSettings()
+              this.plugin.reconfigureService?.()
+              paintServiceWarnings()
+              this.refreshEndpointRow()
+            })
+          }),
+      )
+
     // 条件提示行（局域网暴露 / 自签名信任根 / 缺证书对）：随设置变化重画，不整页刷新（避免打断输入）
     const serviceWarnEl = serviceEndpointCard.createDiv({ cls: 'setting-item-description dsh-settings-warning' })
     const paintServiceWarnings = (): void => {
@@ -894,7 +922,10 @@ export class DshSettingTab extends PluginSettingTab {
       }
       if (s.serviceScheme === 'https') {
         warnings.push(t('settings.tls.trustHint'))
-        if (s.tlsCertPath.trim() === '' || s.tlsKeyPath.trim() === '') warnings.push(t('settings.tls.missingWarn'))
+        const cmdOwnsTls = hasTlsFlagsInCommand(s.startupCommand)
+        if (!cmdOwnsTls && (s.tlsCertPath.trim() === '' || s.tlsKeyPath.trim() === '')) {
+          warnings.push(t('settings.tls.missingWarn'))
+        }
       }
       for (const text of warnings) serviceWarnEl.createDiv({ text })
     }
