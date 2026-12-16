@@ -16,6 +16,7 @@ import {
   readActiveFileState,
   writeActiveFileState,
 } from '../src/active-file'
+import { bridgeStateDir } from '../src/bridge-state-dir'
 
 describe('active-file（当前笔记关联状态）', () => {
   it('只接受文本笔记扩展名', () => {
@@ -39,14 +40,16 @@ describe('active-file（当前笔记关联状态）', () => {
     expect(countActiveFileWords('中文 abc def')).toBe(4)
   })
 
-  it('写入→读取→清空；只落在桥接包目录的 active-file.json', () => {
+  it('写入→读取→清空；v3.3.0 只落在 %TEMP% 的桥接状态目录（不写 DSH_HOME）', () => {
     const home = mkdtempSync(join(tmpdir(), 'dsh-active-file-'))
     try {
       const s = makeActiveFileState({ path: 'D:\\vault\\note.md', relPath: 'note.md', vaultRoot: 'D:\\vault', name: 'note.md', text: 'hello', now: Date.now() })
       const w = writeActiveFileState(home, 'test', s)
       expect(w.ok).toBe(true)
       expect(w.path).toBe(activeFileStatePath(home, 'test'))
-      expect(w.path.replaceAll('\\', '/')).toContain('profiles/test/dsh-obsidian-bridge/active-file.json')
+      expect(w.path).toBe(join(bridgeStateDir(home, 'test'), 'active-file.json'))
+      expect(w.path.replaceAll('\\', '/')).not.toContain('profiles/')
+      expect(w.path.replaceAll('\\', '/')).toContain('dsh-obsidian-bridge-state')
       const raw = JSON.parse(readFileSync(w.path, 'utf8')) as { path: string; relPath: string }
       expect(raw.path).toBe(s.path)
       expect(raw.relPath).toBe('note.md')
@@ -56,6 +59,7 @@ describe('active-file（当前笔记关联状态）', () => {
       clearActiveFileState(home, 'test')
       expect(readActiveFileState(home, 'test')).toBeNull()
     } finally {
+      rmSync(bridgeStateDir(home, 'test'), { recursive: true, force: true })
       rmSync(home, { recursive: true, force: true })
     }
   })
@@ -80,6 +84,7 @@ describe('active-file（当前笔记关联状态）', () => {
       writeFileSync(p, '{broken', 'utf8')
       expect(readActiveFileState(home, 'web', now)).toBeNull()
     } finally {
+      rmSync(bridgeStateDir(home, 'web'), { recursive: true, force: true })
       rmSync(home, { recursive: true, force: true })
     }
   })

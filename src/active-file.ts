@@ -15,8 +15,8 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- Node builtin APIs (fs/path) are fully typed by the local tsconfig; the review scanner runs without Node type declarations and flags them as any. */
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { bridgePackageDir, dshProfileDir } from './bridge'
 import { countWords } from './source-tag'
+import { bridgeStateFile } from './bridge-state-dir'
 
 /** 桥接包目录内的当前笔记状态文件名（与桥接插件内联读取路径一致）。 */
 export const ACTIVE_FILE_STATE_FILE = 'active-file.json'
@@ -41,9 +41,9 @@ export interface ActiveFileState {
   updatedAt: number
 }
 
-/** 当前 profile 的 active-file 状态文件路径（桥接包目录内）。 */
+/** 当前 profile 的 active-file 状态文件路径（v3.3.0：%TEMP% 的桥接状态目录，按 home+profile 哈希隔离）。 */
 export function activeFileStatePath(home: string, profile: string = 'web'): string {
-  return join(bridgePackageDir(dshProfileDir(profile, home)), ACTIVE_FILE_STATE_FILE)
+  return bridgeStateFile(home, profile, ACTIVE_FILE_STATE_FILE)
 }
 
 /** 粗粒度字数统计：中文按字、英文/数字按词（仅用于给模型一个体量提示，不参与编辑范围）。 */

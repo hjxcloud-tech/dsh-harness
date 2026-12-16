@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { createServer } from 'node:http'
 import { execFile as execFileImpl } from 'node:child_process'
-import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import {
@@ -307,6 +307,66 @@ describe('DshServiceManager', () => {
     })
     const m = new DshServiceManager(baseOpts, d)
     expect(await m.ensureOnline()).toEqual({ kind: 'online' })
+    expect((d.spawnProcess as any).mock.calls[0][4]).toBe(merged)
+  })
+
+  it('v3.2.2：watchParentPid 注入父进程守护环境，保留 DSH_HOME 与用户 NODE_OPTIONS，不修改原环境', () => {
+    const baseEnv = { PATH: '/usr/bin:/bin', NODE_OPTIONS: '--no-warnings', DSH_HOME: '/ignored/default' }
+    const d = deps({ spawnEnv: vi.fn(() => baseEnv) })
+    const m = new DshServiceManager(
+      {
+        ...baseOpts,
+        extraEnv: { DSH_HOME: '/home/tester/.dsh-obsidian', DSH_NODE_EXECUTABLE: '/home/tester/.dsh-obsidian/node/bin/node' },
+        watchParentPid: 4321,
+      },
+      d,
+    )
+    m.start()
+    const env = (d.spawnProcess as any).mock.calls[0][4] as NodeJS.ProcessEnv
+    expect(env.DSH_HOME).toBe('/home/tester/.dsh-obsidian')
+    expect(env.DSH_NODE_EXECUTABLE).toBe('/home/tester/.dsh-obsidian/node/bin/node')
+    expect(env.PATH).toBe('/usr/bin:/bin')
+    expect(env.DSH_OBSIDIAN_GUARD_PID).toBe('4321')
+    expect(env.DSH_OBSIDIAN_GUARD_MODE).toBe('watch')
+    expect(env.DSH_OBSIDIAN_GUARD_STATE).toBeTruthy()
+    expect(env.DSH_OBSIDIAN_GUARD_LOG).toBeTruthy()
+    expect(env.NODE_OPTIONS).toMatch(/^--no-warnings --require ".*dsh-obsidian-parent-guard-[0-9a-f]+\.cjs"$/)
+    expect(env.NODE_OPTIONS?.split('--require').length).toBe(2)
+    const stateFile = env.DSH_OBSIDIAN_GUARD_STATE as string
+    expect(existsSync(stateFile)).toBe(true)
+    expect(readFileSync(stateFile, 'utf8')).toBe('watch')
+    // 原合并环境对象不得被就地修改
+    expect(baseEnv).toEqual({ PATH: '/usr/bin:/bin', NODE_OPTIONS: '--no-warnings', DSH_HOME: '/ignored/default' })
+    expect((baseEnv as NodeJS.ProcessEnv).DSH_OBSIDIAN_GUARD_PID).toBeUndefined()
+
+    // v3.2.2：运行中切换「进程独立常驻」→ 状态文件热切换
+    m.updateRuntimeOptions({ detached: true })
+    expect(readFileSync(stateFile, 'utf8')).toBe('detach')
+    m.updateRuntimeOptions({ detached: false })
+    expect(readFileSync(stateFile, 'utf8')).toBe('watch')
+
+    // 子进程退出后清理状态文件
+    const child = (d.spawnProcess as any).mock.results[0].value as { emit: (event: string, ...args: unknown[]) => void }
+    child.emit('exit', 0)
+    expect(existsSync(stateFile)).toBe(false)
+  })
+
+  it('v3.2.2：detached=true 启动的守护初始为 detach（不随宿主退出）', () => {
+    const d = deps({ spawnEnv: vi.fn(() => ({ PATH: '/usr/bin:/bin' })) })
+    const m = new DshServiceManager({ ...baseOpts, detached: true, watchParentPid: 4321 }, d)
+    m.start()
+    const env = (d.spawnProcess as any).mock.calls[0][4] as NodeJS.ProcessEnv
+    expect(env.DSH_OBSIDIAN_GUARD_MODE).toBe('detach')
+    expect(readFileSync(env.DSH_OBSIDIAN_GUARD_STATE as string, 'utf8')).toBe('detach')
+    const child = (d.spawnProcess as any).mock.results[0].value as { emit: (event: string, ...args: unknown[]) => void }
+    child.emit('exit', 0)
+  })
+
+  it('v3.2.2：非法 watchParentPid 不注入守护（环境对象原样返回）', () => {
+    const merged = { PATH: '/usr/bin:/bin' }
+    const d = deps({ spawnEnv: vi.fn(() => merged) })
+    const m = new DshServiceManager({ ...baseOpts, watchParentPid: 0 }, d)
+    m.start()
     expect((d.spawnProcess as any).mock.calls[0][4]).toBe(merged)
   })
 

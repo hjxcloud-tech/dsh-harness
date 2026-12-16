@@ -173,6 +173,7 @@ export class DshView extends ItemView {
   onClose(): Promise<void> {
     this.stopMonitor()
     // v3.2.0：面板关闭后不再向 DSH 提供当前笔记关联（下一次打开会重新写入）
+    this.plugin.stopBridgeLiveHeartbeat(true)
     this.plugin.clearActiveFileContext()
     if (this.onVisibilityChange !== null) {
       document.removeEventListener('visibilitychange', this.onVisibilityChange)

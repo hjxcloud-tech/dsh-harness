@@ -698,6 +698,10 @@ a.dsh-changelog-link:hover,
   font-size: var(--font-ui-small);
   line-height: 1.65;
 }
+.dsh-settings-tab .dsh-settings-danger-note {
+  margin-top: 4px;
+  color: var(--text-error);
+}
 .dsh-settings-tab .dsh-settings-overview,
 .dsh-settings-tab .dsh-settings-card {
   margin: 10px 0 14px;

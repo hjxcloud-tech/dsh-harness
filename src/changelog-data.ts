@@ -11,6 +11,36 @@ export interface ChangelogEntry {
 
 export const PLUGIN_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.3.0',
+    items: [
+      [
+        '**桥接改为连接会话级作用域**：当前笔记上下文、双链约定、选区编辑指令与 Vault 写授权只对 Obsidian 面板当前会话生效，关闭面板或 Obsidian 后约 10 秒自动失效，其它 DSH 会话不再受影响',
+        '**Bridge is now scoped to the connected Obsidian session**: active-note context, wikilink notice, selection edit instructions and Vault write access apply only to the session shown in the Obsidian panel and expire about 10 seconds after it disconnects, while other DSH sessions stay untouched',
+      ],
+      [
+        '**桥接运行时状态迁出 DSH 数据目录并精简注入提示词**：当前笔记、连接心跳、注入台账与日志改存系统临时目录，当前笔记上下文、双链约定与编辑指令提示更短',
+        '**Bridge runtime state moved out of the DSH data directory and injected prompts tightened**: active-note state, connection heartbeat, injection ledger and logs now live in the system temp directory, with shorter active-note, wikilink and edit-instruction prompts',
+      ],
+      [
+        '**设置页与桥接说明调整**：移除「服务运行」分区说明及启动行为的「当前：…」摘要，在「桥接」分区增加功能与原理说明，同步更新桥接说明弹窗，并将「结束 DSH 进程（保持停止）」更名为「结束 DSH 进程」',
+        '**Settings and bridge help copy adjusted**: remove the Service runtime intro and the startup-behavior “Now: …” summary, add a what/why paragraph under Bridge, update the bridge details dialog, and rename “Stop DSH processes (stay stopped)” to “Stop DSH processes”',
+      ],
+      [
+        '**强化卸载并重装提示**：精简说明文字，并以红字提示该操作具破坏性，请先让 AI 尝试修复并确认聊天及配置已备份',
+        '**Stronger uninstall & reinstall warning**: the description is shortened, and a red note warns that the operation is destructive and asks users to try an AI repair first and make sure chat and config are backed up',
+      ],
+    ],
+  },
+  {
+    version: '3.2.2',
+    items: [
+      [
+        '**修复关闭「进程独立常驻」后直接关闭 Obsidian 时 DSH 仍残留的问题**：DSH 在 Obsidian 主进程退出后自行优雅退出，开启常驻时保持运行',
+        '**Fixed DSH remaining after Obsidian closes directly when detached mode is off**: DSH now exits cleanly when the Obsidian main process exits, while detached mode keeps running',
+      ],
+    ],
+  },
+  {
     version: '3.2.1',
     items: [
       [

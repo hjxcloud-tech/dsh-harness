@@ -68,7 +68,16 @@ jobs:
             --title "$tag" \
             --notes "DeepSeek Harness Obsidian plugin $tag
 
-          What's new in 3.2.1:
+          What's new in 3.3.0:
+          - Bridge is now scoped to the connected Obsidian session: active-note context, wikilink notice, selection edit instructions and Vault write access apply only to the session shown in the Obsidian panel and expire about 10 seconds after it disconnects, while other DSH sessions stay untouched
+          - Bridge runtime state moved out of the DSH data directory and injected prompts tightened: active-note state, connection heartbeat, injection ledger and logs now live in the system temp directory, with shorter active-note, wikilink and edit-instruction prompts
+          - Settings and bridge help copy adjusted: remove the Service runtime intro and the startup-behavior “Now: …” summary, add a what/why paragraph under Bridge, update the bridge details dialog, and rename “Stop DSH processes (stay stopped)” to “Stop DSH processes”
+          - Stronger uninstall & reinstall warning: the description is shortened, and a red note warns that the operation is destructive and asks users to try an AI repair first and make sure chat and config are backed up
+
+          Earlier in 3.2.2:
+          - Fixed DSH remaining after Obsidian closes directly when detached mode is off: DSH now exits cleanly when the Obsidian main process exits, while detached mode keeps running
+
+          Earlier in 3.2.1:
           - Backup and repair are now two separate actions: One-click backup only creates a durable full backup; Repair from backup takes a backup directory the user enters or picks and uses it as the restore source for chat history and config repair
           - Repair from backup keeps a safety copy first: a new durable manual backup of the current state is created before anything is repaired; corrupt or missing config prefers the chosen backup, and other historical backups are fallbacks only
 

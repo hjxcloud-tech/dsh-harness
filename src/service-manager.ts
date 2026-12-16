@@ -9,6 +9,7 @@ import { t } from './i18n'
 import { isReservedProfile } from './profile'
 import { endpointLabel, endpointRequest, type EndpointRequest, type EndpointResponse, type ServiceEndpoint } from './service-endpoint'
 import { resolveExec } from './win-exec'
+import { ParentGuard } from './parent-guard'
 
 /** 服务配置选项（来自插件设置）。 */
 export interface DshServiceOptions {
@@ -26,6 +27,12 @@ export interface DshServiceOptions {
    * 不会覆盖已合并的 PATH，除非调用方显式写 PATH（不建议）。
    */
   extraEnv?: Readonly<Record<string, string>>
+  /**
+   * v3.2.2：Windows 下传入当前 Obsidian 主进程 PID，为 DSH 注入父进程守护（NODE_OPTIONS 预加载）。
+   * detached=false 时宿主退出后向 DSH 派发其已注册的 SIGTERM 优雅退出；detached=true 时守护不动作。
+   * 不传则行为与 3.2.1 完全一致（其它平台与测试无需提供）。
+   */
+  watchParentPid?: number
   /**
    * v3.2.0：放在 PATH 最前面的目录（本插件下载的便携 Node 的 bin 目录）。
    * 只追加不替换：保证 DSH / npm / pnpm shim 先命中本插件管理的运行时，父进程原有 PATH 项不丢。
@@ -1209,6 +1216,8 @@ export class DshServiceManager {
   private readonly pollIntervalMs: number
   private readyTimeoutMs: number
   private child: SpawnedProcess | null = null
+  /** v3.2.2：宿主父进程守护上下文；仅当 watchParentPid 为合法 PID 时创建。 */
+  private readonly guard: ParentGuard | null
   /** 是否已发起过启动（普通可变字段）。 */
   spawned = false
   /** spawn 失败原因（由子进程 'error' 事件捕获）。 */
@@ -1312,22 +1321,29 @@ export class DshServiceManager {
 
   constructor(opts: DshServiceOptions, deps?: DshSpawnDeps) {
     this.opts = opts
+    this.guard =
+      typeof opts.watchParentPid === 'number' && Number.isInteger(opts.watchParentPid) && opts.watchParentPid > 0
+        ? new ParentGuard(opts.watchParentPid, opts.detached ? 'detach' : 'watch')
+        : null
     const baseSpawnEnv = deps?.spawnEnv ?? (() => refreshedEnv())
     const extraEnv = opts.extraEnv ?? {}
     const prependPath = (opts.prependPath ?? '').trim()
     const hasExtraEnv = Object.keys(extraEnv).length > 0
     const spawnEnv = (): NodeJS.ProcessEnv => {
       const base = baseSpawnEnv()
-      if (!hasExtraEnv && prependPath === '') return base
-      const env: NodeJS.ProcessEnv = { ...base, ...extraEnv }
-      if (prependPath !== '') {
-        // Windows 的进程环境可能只有 PATH、只有 Path，或两者都有；两处都写，libuv/子进程
-        // 无论读哪个键都能命中本插件管理的 Node。父进程原有项按顺序保留在后面。
-        const current = env.PATH ?? env.Path ?? ''
-        env.PATH = `${prependPath}${delimiter}${current}`
-        if (process.platform === 'win32') env.Path = env.PATH
+      let env: NodeJS.ProcessEnv = base
+      if (hasExtraEnv || prependPath !== '') {
+        env = { ...base, ...extraEnv }
+        if (prependPath !== '') {
+          // Windows 的进程环境可能只有 PATH、只有 Path，或两者都有；两处都写，libuv/子进程
+          // 无论读哪个键都能命中本插件管理的 Node。父进程原有项按顺序保留在后面。
+          const current = env.PATH ?? env.Path ?? ''
+          env.PATH = `${prependPath}${delimiter}${current}`
+          if (process.platform === 'win32') env.Path = env.PATH
+        }
       }
-      return env
+      // v3.2.2：父进程守护（不修改 base；未配置 watchParentPid 时原样返回，保持旧行为与环境对象引用）
+      return this.guard !== null ? this.guard.applyEnv(env) : env
     }
     this.deps = {
       probe: deps?.probe ?? ((ep) => defaultProbe(ep, opts.probeTimeoutMs)),
@@ -1410,7 +1426,11 @@ export class DshServiceManager {
    */
   updateRuntimeOptions(next: { autoStart?: boolean; detached?: boolean; readyTimeoutMs?: number }): void {
     if (typeof next.autoStart === 'boolean') this.opts.autoStart = next.autoStart
-    if (typeof next.detached === 'boolean') this.opts.detached = next.detached
+    if (typeof next.detached === 'boolean') {
+      this.opts.detached = next.detached
+      // v3.2.2：热切换守护模式（watch ↔ detach），对已启动的 DSH 下一次轮询即生效
+      this.guard?.setMode(next.detached ? 'detach' : 'watch')
+    }
     if (typeof next.readyTimeoutMs === 'number' && Number.isFinite(next.readyTimeoutMs) && next.readyTimeoutMs >= 1000) {
       this.readyTimeoutMs = next.readyTimeoutMs
     }
@@ -1540,6 +1560,7 @@ export class DshServiceManager {
     child.on('exit', (code: number | null) => {
       this.child = null
       if (rootPid !== undefined && rootPid > 0) unregisterManagedProc(rootPid)
+      this.guard?.clearState()
       if (code !== 0 && code !== null) {
         this.spawnError = this.spawnError ?? t('svc.exited', { code })
       }
@@ -1551,6 +1572,7 @@ export class DshServiceManager {
       this.spawnEvidence = evidence
       this.child = null
       if (rootPid !== undefined && rootPid > 0) unregisterManagedProc(rootPid)
+      this.guard?.clearState()
       // v2.8.11：ENOENT 多为 PATH 快照陈旧（用户在本会话启动 Obsidian **之后**才装好 node/pnpm，
       // 或首次合并时 nvm/volta 目录尚未创建）。丢弃 PATH 缓存后按新环境重试一次；
       // 仍失败才把证据交给用户——否则唯一出路是「重启 Obsidian」，而重启并不能改变 GUI 进程的 PATH 基线。

@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { t } from './i18n'
 import { bridgeActiveNoteSource } from './bridge-active-note'
+import { bridgeStateDir } from './bridge-state-dir'
 
 /**
  * DSH 前端桥接（zero 源码改动）：利用 DSH 官方的用户扩展缝——
@@ -939,8 +940,12 @@ export function bridgeScriptSource(): string {
     "})()"
 }
 
-/** 桥接插件本体（cordis 插件：注册 index.html 注入 + agent/pre-step 编辑指令注入）。 */
-export function bridgePluginSource(): string {
+/**
+ * 桥接插件本体（cordis 插件：注册 index.html 注入 + agent/pre-step 编辑指令注入）。
+ * `stateDir`：v3.3.0 运行时状态目录（%TEMP%，按 DSH_HOME+profile 哈希）；嵌入生成源码，
+ * 宿主半据此读写 active-file/bridge-live/ledger/log，不再写到已安装包目录。
+ */
+export function bridgePluginSource(stateDir: string = ''): string {
   // 脚本内嵌进单引号字符串，必须转义反斜杠与单引号
   const escaped = bridgeScriptSource().replaceAll('\\', '\\\\').replaceAll("'", "\\'")
   return [
@@ -969,6 +974,7 @@ export function bridgePluginSource(): string {
     "import { dirname, join } from 'node:path'",
     "import { fileURLToPath } from 'node:url'",
     "export const name = 'dsh-obsidian-bridge'",
+    `const BRIDGE_EMBEDDED_STATE_DIR = ${JSON.stringify(stateDir)}`,
     '',
     `const BRIDGE = '${escaped}'`,
     '',
@@ -1389,6 +1395,8 @@ export function bridgePluginSource(): string {
     '      const pending = agent && agent.inbox && Array.isArray(agent.inbox.nextStep) ? agent.inbox.nextStep : []',
     '      const nodes = agent && agent.session && agent.session.surface && Array.isArray(agent.session.surface.nodes) ? agent.session.surface.nodes : []',
     "      const sessionKey = String((agent && agent.session && agent.session.id) || 'unknown')",
+    '      // v3.3.0：仅当前 Obsidian 连接会话接收双链约定与 BRIDGES 编辑指令',
+    '      if (!bridgeConnectedForSession(sessionKey)) return decision',
     '      const res = bridgeEditMaybeInject({ messages, pending, nodes, sessionKey })',
     '      const inboxReady = agent && agent.inbox && typeof agent.inbox.prepend === \'function\'',
     '      // v2.5.0：每会话一次投递「双链约定」（只走一次性 inbox；无 inbox API 时该约定仍包含在编辑指令里）',
@@ -1620,7 +1628,9 @@ export function bridgeEditInjectSource(): string {
     // ---- v2.4.4 注入台账（不依赖会话窗口；压缩裁剪也击不穿）+ 限流熔断 ----
     // 与 src/inject-ledger.ts 的 INJECT_LIMITS/decideInject 同规则（parity 由测试与模板标记兜底）。
     'const INJECT_LIMITS = { ttlMs: 600000, maxKeyHits: 1, maxSessionInjections: 20, maxItems: 200 }',
-    "function bridgeLedgerPath(name) { try { return join(dirname(fileURLToPath(import.meta.url)), name) } catch (_) { return '' } }",
+    "const BRIDGE_STATE_ENV = 'DSH_OBSIDIAN_BRIDGE_STATE_DIR'",
+    "function bridgeStateDirName() { try { if (typeof BRIDGE_EMBEDDED_STATE_DIR !== 'undefined' && typeof BRIDGE_EMBEDDED_STATE_DIR === 'string' && BRIDGE_EMBEDDED_STATE_DIR.trim() !== '') return BRIDGE_EMBEDDED_STATE_DIR.trim(); } catch (_) {} try { const env = typeof process !== 'undefined' && process.env ? process.env[BRIDGE_STATE_ENV] : ''; if (typeof env === 'string' && env.trim() !== '') return env.trim(); } catch (_) {} try { return dirname(fileURLToPath(import.meta.url)); } catch (_) { return ''; } }",
+    "function bridgeLedgerPath(name) { try { const d = bridgeStateDirName(); return d ? join(d, name) : '' } catch (_) { return '' } }",
     "function bridgeEmptyLedger() { return { version: 1, items: [], sessions: {}, ruleSessions: [] } }",
     // v2.8.7：解析失败必须**留痕**——旧版静默返回空台账，等于把「注入风暴」的最后防线抹掉而无人知道
     //（真机历史：单会话 11.8MB / user-message 564 条 / DOM 279 万字 → DSH 崩溃，防线正是这份台账）。
@@ -1669,7 +1679,7 @@ export function bridgeEditInjectSource(): string {
     "  if (keyHits >= INJECT_LIMITS.maxKeyHits) return { ...base, ...info, reason: 'ledger' }",
     "  if (sessionCount >= INJECT_LIMITS.maxSessionInjections) { bridgeSaveLedger({ ...data, storm: { at: now, reason: 'session cap', session: sessionKey } }); return { ...base, ...info, reason: 'caps' } }",
     "  // v3.1.0：注入正文＝意图分诊 + 范围解析 + 写入授权矩阵（改动须同步 tests/bridge.test.ts）",
-    "  const BRIDGE_PROTOCOL = '先用 fs read 读取目标区域（需要更大范围时一并读到边界）；再判读意图，不要反问用户属于哪一类：A 取材/引用——要求是「拿这段去做别的事」（存进或追加到别的文件、总结、翻译、当格式范例、据此写新内容）：选区只作素材与定位，不改源文件，直接交付产物，不要询问是否改写；B 就地改写——要求是「把这段或这节改成…」（润色、精简、扩写、换语气、改结构）：按下方范围规则改当前笔记；C 仅定位/解释——只问位置、含义、出现次数：只回答，不生成改写稿、不写文件；D 只框选未说要做什么：用一行说明已定位到「标题或首句 + 行范围」，再问要做什么，不生成、不写入。范围规则（读可大于选区，写只写解析出的范围，范围外一个字符都不动）：1) 选区整行是 # 标题 → 范围到下一个同级或更高级标题之前的整节，仅当用户明说「这个标题本身」才缩回该行；2) 选区是完整段落、列表、表格或引用块 → 该块全文；3) 选区起止落在句子中间 → 扩到完整句（必要时整段），只改该句或该段；判不准时取最小自足单元，并在结果首行注明「范围：…」。写入规则：用户已写明目标与动作（存进、追加到、写到 X）→ 直接写，不再询问，目标不存在则新建并说明，目标已有内容且未定追加还是覆盖时问一句；就地改写且用祈使词（改、改成、替换、精简到、直接改）→ 直接写入并回报所改行范围，语气含糊或带「给我看看、先别改、建议」→ 只给稿、不问写入；未要求写入 → 不写，也不以「是否同意写入」收尾；写入用 fs edit，old_string 取刚读到的原文（整节或整块整体替换），frontmatter、空行、缩进与标记符号原样保留，整节超 200 行时按小节分段替换；含删除语义（搬移、合并、删掉）先说明将删什么，确认后再删。只能反问四种情形：目标文件歧义、追加还是覆盖、要求含删除、要求信息不足。输出只给产物，不附定位说明与客套，多文件写入按文件列出落点；引用库内其它笔记用 [[笔记名]] 或 [[路径/笔记名|别名]]。本指令仅对本次选区有效，完成后忽略，勿在后续对话重复执行。'",
+    "  const BRIDGE_PROTOCOL = '先 fs read 目标区域（需要时读到边界），按用户要求处理，不要反问类别：A 取材/引用——存到别处、总结、翻译、作范例：选区仅作素材，不改源文件，直接交付；B 就地改写——润色、扩写、精简、改语气或结构：按下方范围规则改当前笔记；C 仅定位/解释——只回答，不写文件；D 只框选未说要做什么——用一行说明已定位的标题/首句与行范围，再问要做什么。范围（写只写解析出的范围，范围外不动）：1) 整行标题 → 到下一个同级或更高级标题之前的整节，除非明说「只改标题」；2) 完整段落、列表、表格或引用块 → 整块；3) 句中断点 → 扩到完整句（必要时整段）；不确定取最小自足单元并注明「范围：…」。写入：明确目标与动作（存到/追加/写到 X）→ 直接写，不再询问，目标不存在则新建；追加还是覆盖不明 → 问一句；祈使改写 → 直接改并回报行范围；含糊或「先看看/建议」→ 只给稿；未要求写入 → 不写；写入用 fs edit，old_string 取原文，保留 frontmatter、空行、缩进与标记，整节超 200 行分小节替换；含删除语义 → 先说明将删什么，确认后再删。只能反问四种情形：目标歧义、追加/覆盖、要求删除、信息不足。只输出产物，多文件写入列出落点；引用笔记用 [[笔记名]] 或 [[路径/笔记名|别名]]。本指令仅对本次选区有效。'",
     "  const text2 = '[BRIDGES 编辑指令] 目标文件：' + path + '；选区（1 基行:列）：' + loc + '；用户要求：' + (instruction || '（未填写）')",
     "    + '。' + BRIDGE_PROTOCOL",
     "  const msg = { id: bridgeMessageId(), role: 'user', source: { kind: BRIDGE_SOURCE_KIND, form: 'notice', summary: sig }, content: [{ type: 'text', text: text2 }] }",
@@ -1690,8 +1700,8 @@ export function bridgeEditInjectSource(): string {
     '    const done = Array.isArray(data.ruleSessions) ? data.ruleSessions : []',
     '    if (!sessionKey || done.indexOf(sessionKey) >= 0) return null',
     '    bridgeSaveLedger({ ...data, ruleSessions: [...done, sessionKey].slice(-50) })',
-    "    const text = '引用本 vault 内笔记时，请使用 [[笔记名]] 或 [[路径/笔记名|别名]] 语法（不要用普通 Markdown 链接或绝对路径，链接目标不要带 .md 后缀）；这样 Obsidian 面板里才能直接点开。'",
-    "    return { id: bridgeMessageId(), role: 'user', source: { kind: BRIDGE_SOURCE_KIND, form: 'notice', summary: '[BRIDGES 约定] vault 内笔记引用使用 [[wikilink]]' }, content: [{ type: 'text', text }] }",
+    "    const text = '引用 Vault 内笔记用 [[笔记名]] 或 [[路径/笔记名|别名]]（不用 Markdown 链接、绝对路径或 .md 后缀）。'",
+    "    return { id: bridgeMessageId(), role: 'user', source: { kind: BRIDGE_SOURCE_KIND, form: 'notice', summary: '[BRIDGES 约定] Vault 内笔记用 [[wikilink]]' }, content: [{ type: 'text', text }] }",
     '  } catch (_) { return null }',
     '}',
   ].join('\n')
@@ -1866,13 +1876,22 @@ export function writeBridgeFiles(
     // ① 独立包：package.json（name/version 必须非空）+ index.mjs
     const pkgDir = bridgePackageDir(dir)
     mkdirSync(pkgDir, { recursive: true })
+    // v3.3.0：运行时状态迁到 %TEMP%（bridgeStateDir）；清理旧版留在已安装包目录的台账/状态文件
+    for (const legacyRuntime of ['active-file.json', 'inject-ledger.json', 'inject-log.jsonl']) {
+      try {
+        const p = join(pkgDir, legacyRuntime)
+        if (existsSync(p)) rmSync(p, { force: true })
+      } catch {
+        // 清理失败不阻断安装
+      }
+    }
     const pluginPath = bridgeModulePath(dir)
     const manifestPath = join(pkgDir, 'package.json')
     const manifest = bridgePackageManifest(version, installAs === 'package')
     if (!existsSync(manifestPath) || readFileSync(manifestPath, 'utf8') !== manifest) {
       atomicWrite(manifestPath, manifest)
     }
-    const source = bridgePluginSource()
+    const source = bridgePluginSource(bridgeStateDir(home, profile))
     let pluginRewritten = false
     if (!existsSync(pluginPath) || contentHash(readFileSync(pluginPath, 'utf8')) !== contentHash(source)) {
       // 覆盖前备份（v2.3.1）：用户本地手改的桥接文件不被静默吞掉（.bak-local 固定名，保留最近一份）

@@ -37,7 +37,7 @@ export class CleanReinstallModal extends Modal {
     for (const line of t('cleanup.modal.keep').split('\n').map((l) => l.trim()).filter((l) => l !== '')) {
       keep.createEl('li', { text: line })
     }
-    contentEl.createEl('p', { text: t('cleanup.modal.suggest'), cls: 'dsh-modal-detail' })
+    contentEl.createEl('p', { text: t('settings.cleanup.warning'), cls: 'dsh-cleanup-warn' })
     contentEl.createEl('p', { text: t('cleanup.modal.duration'), cls: 'dsh-modal-detail' })
 
     new Setting(contentEl)

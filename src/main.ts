@@ -23,7 +23,9 @@ import { backupAndRepairDshData, type BackupRepairResult, type DshRepairProgress
 import { BackupOnlyConfirmModal, BackupOnlyResultModal, BackupRepairResultModal, RepairFromBackupModal } from './backup-repair-modal'
 import { listSessions, resolveTargetSession, resetDshApiSession, sendTextToSession } from './dsh-api'
 import { StartupProfiler } from './startup-profiler'
-import { type BridgeInstallMode, bridgePackageDir, dshProfileDir, embedFrameUrl, hotkeyToPassthroughKey, isBridgeInstalled, writeBridgeFiles } from './bridge'
+import { type BridgeInstallMode, embedFrameUrl, hotkeyToPassthroughKey, isBridgeInstalled, writeBridgeFiles } from './bridge'
+import { bridgeStateDir } from './bridge-state-dir'
+import { BRIDGE_LIVE_HEARTBEAT_MS, clearBridgeLiveState, makeBridgeLiveState, writeBridgeLiveState } from './bridge-live-state'
 import { removeBridgeInstall } from './bridge-toggle'
 import { BridgeDisableModal } from './bridge-info-modal'
 import { expandDshHomePath, resolveDshHome } from './dsh-home'
@@ -281,6 +283,13 @@ export default class DshHarnessPlugin extends Plugin {
   private activeNotePath = ''
   /** v3.2.0：当前笔记状态写入去抖定时器。 */
   private activeFileSyncTimer: number | null = null
+  /** v3.3.0：Obsidian 面板当前显示的 DSH 会话 id（客户端半上报）；空串=未连接。 */
+  private bridgeSessionId = ''
+  private bridgeSessionFrame: HTMLIFrameElement | null = null
+  /** v3.3.0：bridge-live.json 心跳定时器（仅在连接会话有效期间运行）。 */
+  private bridgeLiveTimer: number | null = null
+  /** v3.3.0：客户端半未上报 sessionId 时的兼容模式回退定时器（旧版 path/dom 或客户端半不可用）。 */
+  private bridgeSessionFallbackTimer: number | null = null
   /** v3.2.0：发给 DSH 页面的 Vault 状态（@ 原生候选源）去抖定时器与去重键。 */
   private vaultStateSyncTimer: number | null = null
   private lastVaultStateKey = ''
@@ -383,7 +392,7 @@ export default class DshHarnessPlugin extends Plugin {
       if (!frame || event.source !== frame.contentWindow) {
         return
       }
-      const data = (event.data ?? {}) as { type?: string; path?: string; key?: string; setDraft?: unknown; sd?: unknown }
+      const data = (event.data ?? {}) as { type?: string; path?: string; key?: string; setDraft?: unknown; sd?: unknown; sessionId?: unknown }
       // 桥接总开关关闭后忽略桥接脚本的任何上报/请求（旧页面里可能还残留脚本）
       if (!this.settings.bridgeEnabled) {
         // @ 候选源在关闭瞬间也要收到 enabled:false，避免旧页面继续展示 Obsidian 候选
@@ -393,6 +402,13 @@ export default class DshHarnessPlugin extends Plugin {
       if (data.type === 'dsh-bridge-ready') {
         this.bridgeReady = true
         this.bridgeReadyFrame = frame
+        // v3.3.0：仅当换了新 iframe 时作废旧连接心跳；同页 ping 的 ready 不打断心跳
+        if (this.bridgeSessionFrame !== null && this.bridgeSessionFrame !== frame) {
+          this.bridgeSessionId = ''
+          this.bridgeSessionFrame = null
+          this.stopBridgeLiveHeartbeat(true)
+        }
+        this.scheduleBridgeSessionFallback(frame)
         // v2.5.2：桥接刚就绪 = 页面/输入框是全新的（或刚重建），去重缓存必须失效，否则该发的草稿会被挡掉
         this.lastDraftFrame = null
         this.lastDraftText = ''
@@ -415,6 +431,15 @@ export default class DshHarnessPlugin extends Plugin {
         this.pushVaultState(true)
       }
       if (data.type === 'dsh-bridge-client' || data.type === 'dsh-bridge-cap') {
+        // v3.3.0：客户端半上报当前 DSH 会话 id → 启动连接心跳（bridge-live.json，2s 续期/10s TTL）
+        const sid = typeof data.sessionId === 'string' ? data.sessionId.trim() : ''
+        if (sid !== '' && (sid !== this.bridgeSessionId || frame !== this.bridgeSessionFrame)) {
+          this.clearBridgeSessionFallback()
+          this.bridgeSessionId = sid
+          this.bridgeSessionFrame = frame
+          this.startBridgeLiveHeartbeat()
+          this.scheduleActiveFileSync(0)
+        }
         // v2.8.0：页面脚本（消费方）确认官方模型层写入可用 → 撤掉焦点门控（见 autoSendNow）。
         // 只在“真”上生效：客户端半重挂/改口径时不会谎报可用（页面脚本自己会重新探测）。
         if (data.setDraft === true && !this.bridgeSetDraftCapable) {
@@ -870,10 +895,16 @@ export default class DshHarnessPlugin extends Plugin {
     // v3.2.0：匹配的 Node 运行时注入（PATH 前置 + DSH_NODE_EXECUTABLE；POSIX 便携版补 NPM_CONFIG_PREFIX）
     const runtime = this.nodeRuntime !== null && existsSync(this.nodeRuntime.nodeExe) ? this.nodeRuntime : null
     const extraEnv: Record<string, string> = { DSH_HOME: this.dshHomeDir() }
+    // v3.3.0：桥接运行时状态目录（%TEMP%，按 home+profile 哈希）；同时嵌入桥接源码（writeBridgeFiles）
+    extraEnv.DSH_OBSIDIAN_BRIDGE_STATE_DIR = bridgeStateDir(this.dshHomeDir(), this.settings.profile)
     if (runtime !== null) {
       extraEnv.DSH_NODE_EXECUTABLE = runtime.nodeExe
       if (runtime.managed && process.platform !== 'win32') extraEnv.NPM_CONFIG_PREFIX = dirname(runtime.binDir)
     }
+    // v3.2.2：Obsidian 主进程 PID（renderer 的 process.ppid）；Windows 下交给 ServiceManager 注入父进程守护，
+    // 关闭「进程独立常驻」时即使 onunload 未触发，DSH 也会在宿主退出后自行优雅退出。
+    const watchParentPid =
+      process.platform === 'win32' && Number.isInteger(process.ppid) && process.ppid > 0 ? process.ppid : undefined
     this.service = new DshServiceManager({
       endpoint: ep,
       startupCommand,
@@ -885,6 +916,7 @@ export default class DshHarnessPlugin extends Plugin {
       ...(runtime !== null ? { prependPath: runtime.binDir } : {}),
       autoStart: this.settings.autoStart,
       detached: this.settings.detached,
+      ...(watchParentPid !== undefined ? { watchParentPid } : {}),
       readyTimeoutMs: this.settings.readyTimeoutSec * 1000,
       // v2.8.7：spawn 失败的完整诊断（code/syscall/实际命令）落进事件日志，
       // 这样外部用户只需发 `dsh-panel-diag.log` 就能定位，而不是"报错"两个字加一张截图。
@@ -944,6 +976,8 @@ export default class DshHarnessPlugin extends Plugin {
     const next = raw
     if (next === this.settings.profile) return
     // 旧 profile 的 active-file 状态不应带到新 profile
+    this.bridgeSessionId = ''
+    this.stopBridgeLiveHeartbeat(true)
     this.clearActiveFileContext()
     this.settings.profile = next
     await this.saveSettings()
@@ -980,6 +1014,8 @@ export default class DshHarnessPlugin extends Plugin {
   }
 
   onunload(): void {
+    // v3.2.2 诊断：区分「插件卸载/重载 → dispose 回收」与「宿主退出 → DSH 父进程守护退出」两条路径
+    diagLog(this.diagDirs(), 'onunload: dispose service')
     // 未触发的启动体检直接作废（插件重载后由新一轮 onload 重新排程，避免重复联网检查与双份弹窗）
     if (this.startupChecksTimer !== null) {
       window.clearTimeout(this.startupChecksTimer)
@@ -995,6 +1031,8 @@ export default class DshHarnessPlugin extends Plugin {
       this.vaultStateSyncTimer = null
     }
     this.lastVaultStateKey = ''
+    this.bridgeSessionId = ''
+    this.stopBridgeLiveHeartbeat(true)
     this.clearActiveFileContext()
     this.service?.dispose()
   }
@@ -1604,6 +1642,71 @@ export default class DshHarnessPlugin extends Plugin {
     clearActiveFileState(this.dshHomeDir(), this.settings.profile)
   }
 
+  /** v3.3.0：写入一次连接心跳（当前面板会话 + Vault 根）。 */
+  private writeBridgeLiveNow(): void {
+    if (!this.settings.bridgeEnabled || this.bridgeSessionId === '' || this.currentFrame() === null || this.currentFrame() !== this.bridgeSessionFrame) return
+    const state = makeBridgeLiveState({ sessionId: this.bridgeSessionId, vaultRoot: this.vaultRoot() })
+    const written = writeBridgeLiveState(this.dshHomeDir(), this.settings.profile, state)
+    if (!written.ok) diagLog(this.diagDirs(), `bridge-live 写入失败：${written.error ?? 'unknown'}`)
+  }
+
+  private clearBridgeSessionFallback(): void {
+    if (this.bridgeSessionFallbackTimer !== null) {
+      window.clearTimeout(this.bridgeSessionFallbackTimer)
+      this.bridgeSessionFallbackTimer = null
+    }
+  }
+
+  /**
+   * v3.3.0 兼容回退：客户端半未上报 sessionId 时（旧版 dom/path 模式、或客户端半加载失败），
+   * 延迟后以通配会话 `*` 建立心跳，保留旧版全局注入功能（不做会话过滤）；一旦客户端半上报真实
+   * sessionId 立即切换为会话级门控。auto 模式等待 8s，dom/path 模式 1.5s。
+   */
+  private scheduleBridgeSessionFallback(frame: HTMLIFrameElement): void {
+    this.clearBridgeSessionFallback()
+    if (!this.settings.bridgeEnabled || this.bridgeSessionId !== '' || this.currentFrame() !== frame) return
+    const delay = this.bridgeInstallMode() === 'path' ? 1500 : 8000
+    this.bridgeSessionFallbackTimer = window.setTimeout(() => {
+      this.bridgeSessionFallbackTimer = null
+      if (!this.settings.bridgeEnabled || this.bridgeSessionId !== '' || this.currentFrame() !== frame) return
+      this.bridgeSessionId = '*'
+      this.bridgeSessionFrame = frame
+      this.startBridgeLiveHeartbeat()
+      this.scheduleActiveFileSync(0)
+      diagLog(this.diagDirs(), 'bridge-live: 客户端半未上报 sessionId，使用兼容模式（旧版 path/dom 或客户端半不可用）')
+    }, delay)
+  }
+
+  /** v3.3.0：开始/重启连接心跳；仅在桥接开启、面板 iframe 存在且已上报 sessionId 时运行。 */
+  private startBridgeLiveHeartbeat(): void {
+    if (this.bridgeLiveTimer !== null) {
+      window.clearInterval(this.bridgeLiveTimer)
+      this.bridgeLiveTimer = null
+    }
+    if (!this.settings.bridgeEnabled || this.bridgeSessionId === '' || this.currentFrame() === null || this.currentFrame() !== this.bridgeSessionFrame) {
+      this.stopBridgeLiveHeartbeat(true)
+      return
+    }
+    this.writeBridgeLiveNow()
+    this.bridgeLiveTimer = window.setInterval(() => {
+      if (!this.settings.bridgeEnabled || this.bridgeSessionId === '' || this.currentFrame() === null || this.currentFrame() !== this.bridgeSessionFrame) {
+        this.stopBridgeLiveHeartbeat(true)
+        return
+      }
+      this.writeBridgeLiveNow()
+    }, BRIDGE_LIVE_HEARTBEAT_MS)
+  }
+
+  /** v3.3.0：停止连接心跳并（默认）清除 bridge-live.json；面板关闭/卸载/切桥接时调用。 */
+  stopBridgeLiveHeartbeat(clear = true): void {
+    this.clearBridgeSessionFallback()
+    if (this.bridgeLiveTimer !== null) {
+      window.clearInterval(this.bridgeLiveTimer)
+      this.bridgeLiveTimer = null
+    }
+    if (clear) clearBridgeLiveState(this.dshHomeDir(), this.settings.profile)
+  }
+
   /** 当前关联的笔记绝对路径（面板提示/调试用）；未关联返回空串。 */
   getActiveNotePath(): string {
     return this.activeNotePath
@@ -2075,6 +2178,8 @@ export default class DshHarnessPlugin extends Plugin {
       this.lastDraftText = ''
       this.lastAutoInjected = false
       this.unregisterAutoSend()
+      this.bridgeSessionId = ''
+      this.stopBridgeLiveHeartbeat(true)
       this.clearActiveFileContext()
       // 清掉可能残留的待写入草稿与选区守卫
       this.pendingAutoDraft = null
@@ -2205,7 +2310,7 @@ export default class DshHarnessPlugin extends Plugin {
    */
   private reportInjectStormIfAny(): void {
     try {
-      const dir = bridgePackageDir(dshProfileDir(this.settings.profile, this.dshHomeDir()))
+      const dir = bridgeStateDir(this.dshHomeDir(), this.settings.profile)
       // v2.8.7：「台账不存在」与「台账读坏了」是两回事——后者意味着注入去重与限流已静默失效，
       // 而 loadLedger 只会退回空台账、看上去一切正常；必须在诊断日志里留一行，否则真机遇到
       // 注入风暴时插件和日志都会说"没投过"。
@@ -2339,6 +2444,8 @@ export default class DshHarnessPlugin extends Plugin {
       this.service?.dispose()
       this.resetAuthState()
       this.buildService()
+      this.bridgeSessionId = ''
+      this.stopBridgeLiveHeartbeat(true)
       this.clearActiveFileContext()
       await this.refreshView()
       progress.done()

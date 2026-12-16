@@ -126,6 +126,51 @@ describe('词典机检（双语齐全 + 占位符一致，v2.6.0 批量新增文
     }
   })
 
+  it('设置页：删除「服务运行」说明文字；「桥接」下新增功能与原理说明', () => {
+    expect(i18nPair('settings.section.service.desc'), '服务运行说明文字应已删除').toBeUndefined()
+    const pair = i18nPair('settings.section.send.desc')
+    expect(pair, '桥接说明键应存在').toBeTruthy()
+    expect(pair?.[0]).toContain('桥接')
+    expect(pair?.[0]).toContain('官方补丁层')
+    expect(pair?.[0]).toContain('约 10 秒')
+    expect(pair?.[1]).toContain('official patch layer')
+    expect(pair?.[1]).toContain('about 10 seconds')
+  })
+
+  it('设置页：卸载并重装说明精简，破坏性提示独立成句并使用指定文案', () => {
+    const desc = i18nPair('settings.cleanup.desc')?.[0] ?? ''
+    expect(desc).toContain('全量备份')
+    expect(desc).not.toContain('破坏性')
+    const warning = i18nPair('settings.cleanup.warning')
+    expect(warning?.[0]).toBe('该操作具破坏性，请确定先让AI尝试修复并确保聊天及配置得到备份。')
+    expect(warning?.[1]).toContain('destructive')
+    expect(i18nPair('cleanup.modal.suggest')).toBeUndefined()
+  })
+
+  it('设置页：删除启动行为「当前：…」摘要；桥接说明弹窗更新为连接感知版本', () => {
+    expect(i18nPair('settings.startup.summary')).toBeUndefined()
+    expect(i18nPair('settings.startup.on')).toBeUndefined()
+    expect(i18nPair('settings.startup.off')).toBeUndefined()
+    const intro = i18nPair('bridge.help.intro')?.[0] ?? ''
+    expect(intro).toContain('不修改 DSH 源码')
+    expect(intro).toContain('约 10 秒')
+    const fn = i18nPair('bridge.help.fn')?.[0] ?? ''
+    expect(fn).toContain('只对 Obsidian 面板当前连接的 DSH 会话生效')
+    expect(fn).toContain('dom/path')
+    const loc = i18nPair('bridge.help.location')?.[0] ?? ''
+    expect(loc).toContain('系统临时目录')
+    const safety = i18nPair('bridge.help.safety')?.[0] ?? ''
+    expect(safety).toContain('系统临时状态目录')
+    expect(i18nPair('bridge.help.path.switch')).toBeTruthy()
+  })
+
+  it('「结束 DSH 进程」标题不再带「（保持停止）」后缀（设置项与命令面板一致）', () => {
+    expect(i18nPair('settings.killDsh.title')?.[0]).toBe('结束 DSH 进程')
+    expect(i18nPair('cmd.stopDsh')?.[0]).toBe('结束 DSH 进程')
+    expect(i18nPair('settings.killDsh.title')?.[1]).toBe('Stop DSH processes')
+    expect(i18nPair('cmd.stopDsh')?.[1]).toBe('Stop DSH processes')
+  })
+
   it('v2.9.0 服务地址 / 协议 / TLS / 测试连接文案齐备（缺键设置页会显示裸键名）', () => {
     for (const key of [
       'settings.host.title', 'settings.host.desc', 'settings.host.invalid', 'settings.host.lanWarn',
@@ -133,7 +178,7 @@ describe('词典机检（双语齐全 + 占位符一致，v2.6.0 批量新增文
       'settings.tlsCert.title', 'settings.tlsCert.desc', 'settings.tlsKey.title', 'settings.tlsKey.desc',
       'settings.tlsCa.title', 'settings.tlsCa.desc', 'settings.tlsCa.placeholder',
       'settings.tls.trustHint', 'settings.tls.missingWarn', 'settings.tls.needPair',
-      'settings.section.service.desc',
+      'settings.section.send.desc',
       'settings.conn.title', 'settings.conn.test', 'settings.conn.testing', 'settings.conn.ok', 'settings.conn.http',
       'settings.conn.refused', 'settings.conn.timeout', 'settings.conn.tlsUntrusted', 'settings.conn.tlsChainUntrusted', 'settings.conn.tlsAltname',
       'settings.conn.tlsExpired', 'settings.conn.tlsOther', 'settings.conn.other',

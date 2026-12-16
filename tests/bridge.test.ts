@@ -1221,7 +1221,11 @@ describe('writeBridgeFiles', () => {
       expect(patch).toContain(BRIDGE_ENTRY_ID)
       expect(patch).toContain('file:///')
       expect(patch).toContain(bridgeModulePath(dir).replaceAll('\\', '/'))
-      expect(readFileSync(bridgeModulePath(dir), 'utf8')).toContain('dsh-obsidian-bridge')
+      const pluginText = readFileSync(bridgeModulePath(dir), 'utf8')
+      expect(pluginText).toContain('dsh-obsidian-bridge')
+      // v3.3.0：运行时状态目录（%TEMP%）嵌入桥接源码，安装包目录不再承载状态
+      expect(pluginText).toContain('const BRIDGE_EMBEDDED_STATE_DIR =')
+      expect(pluginText).toContain('dsh-obsidian-bridge-state')
       // 包清单 name/version 非空（DSH 插件清单扩展的硬要求）
       const manifest = JSON.parse(readFileSync(join(bridgePackageDir(dir), 'package.json'), 'utf8')) as { name?: string; version?: string }
       expect(manifest.name).toBe(BRIDGE_PACKAGE_NAME)
@@ -1767,9 +1771,9 @@ describe('bridgeEditInjectSource（pre-step 编辑指令注入）', () => {
     const s = bridgeEditInjectSource()
     const m = /const BRIDGE_PROTOCOL = '([^']*)'/.exec(s)
     const proto = m?.[1] ?? ''
-    // 注入一次＝模型多读一段正文：模板（不含路径与用户要求）卡 900 字符
-    expect(proto.length).toBeGreaterThan(600)
-    expect(proto.length).toBeLessThanOrEqual(900)
+    // v3.3.0：精简注入 prompt（原版约 800+ 字符 → 现约 580 字符），语义仍须完整
+    expect(proto.length).toBeGreaterThan(300)
+    expect(proto.length).toBeLessThanOrEqual(650)
     const dir = tempDir('dsh-intent-empty-')
     try {
       const inject = await loadInject(dir, true)
@@ -2016,6 +2020,9 @@ describe('bridgeEditInjectSource（pre-step 编辑指令注入）', () => {
       // 与编辑指令同一形态（notice + summary，落在 dsh 冻结清单内）
       expect(first?.source?.form).toBe('notice')
       expect(Array.isArray(first?.content)).toBe(true)
+      // v3.3.0：双链约定同步精简（一条短句）
+      const ruleText = String((first?.content as Array<{ text?: string }> | undefined)?.[0]?.text ?? '')
+      expect(ruleText.length).toBeLessThanOrEqual(100)
       expect(rule('sess-A')).toBeNull() // 同会话不重复投递
       expect(rule('sess-B')).not.toBeNull() // 新会话再投一次
     } finally {

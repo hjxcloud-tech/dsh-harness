@@ -19,6 +19,7 @@ import {
   dshHomeDir,
   dshProfileDir,
 } from './bridge'
+import { bridgeStateFile } from './bridge-state-dir'
 
 /** 当前桥接落盘位置（设置页说明弹窗与实际摘除共用同一事实源）。 */
 export interface BridgeInstallPaths {
@@ -70,8 +71,9 @@ export function bridgeInstallPaths(home: string = dshHomeDir(), profile: string 
     linkPath,
     patchPath,
     legacyModulePath: join(profileDir, BRIDGE_FILENAME),
-    ledgerPath: join(packageDir, 'inject-ledger.json'),
-    injectLogPath: join(packageDir, 'inject-log.jsonl'),
+    // v3.3.0：台账/日志迁到 %TEMP% 桥接状态目录（按 home+profile 哈希）
+    ledgerPath: bridgeStateFile(home, p, 'inject-ledger.json'),
+    injectLogPath: bridgeStateFile(home, p, 'inject-log.jsonl'),
     installed,
     packageMode,
   }

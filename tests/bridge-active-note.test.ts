@@ -4,7 +4,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { bridgePluginSource } from '../src/bridge'
-import { ACTIVE_FILE_STATE_FILE, activeFileStatePath } from '../src/active-file'
+import { bridgeStateDir } from '../src/bridge-state-dir'
+import {
+  BRIDGE_LIVE_TTL_MS,
+  clearBridgeLiveState,
+  makeBridgeLiveState,
+  readBridgeLiveState,
+  writeBridgeLiveState,
+} from '../src/bridge-live-state'
+import { activeFileStatePath, clearActiveFileState, makeActiveFileState, writeActiveFileState } from '../src/active-file'
 
 interface CtxLike {
   inject(names: string[], cb: (scope: Record<string, unknown>) => void): void
@@ -12,31 +20,27 @@ interface CtxLike {
   effect(fn: () => unknown, label?: string): void
 }
 
-/**
- * 把生成的桥接插件写到临时 profile 包目录，返回模块与可注入假服务的 ctx。
- * 用真实 ESM 动态导入，确保内联 active-note 代码语法/导入/路径解析都跑真环境。
- */
 async function loadPlugin(allow: { sandboxPolicy?: boolean } = { sandboxPolicy: true }): Promise<{
   home: string
-  pkgDir: string
+  stateDir: string
   mod: { apply: (ctx: CtxLike) => void }
   ctx: CtxLike
   contexts: Array<{ name: string; order: number; text: (ctx?: unknown) => string; interpolate?: boolean }>
   preSteps: Array<(payload: any, next: () => Promise<any>) => Promise<any>>
   register: ReturnType<typeof vi.fn>
-  dispose: ReturnType<typeof vi.fn>
   runPreStep: (agent: any) => Promise<any>
+  cleanup: () => void
 }> {
   const home = mkdtempSync(join(tmpdir(), 'dsh-active-bridge-'))
+  const stateDir = bridgeStateDir(home, 'web')
   const pkgDir = join(home, 'profiles', 'web', 'dsh-obsidian-bridge')
   mkdirSync(pkgDir, { recursive: true })
   const file = join(pkgDir, 'index.mjs')
-  writeFileSync(file, bridgePluginSource(), 'utf8')
+  writeFileSync(file, bridgePluginSource(stateDir), 'utf8')
   const mod = (await import(`${pathToFileURL(file).href}?t=${String(Date.now())}-${Math.random()}`)) as { apply: (ctx: CtxLike) => void }
   const contexts: Array<{ name: string; order: number; text: (ctx?: unknown) => string; interpolate?: boolean }> = []
   const preSteps: Array<(payload: any, next: () => Promise<any>) => Promise<any>> = []
   const register = vi.fn((_session: unknown, _root: string) => vi.fn())
-  const dispose = vi.fn()
   const systemPrompt = {
     context: vi.fn((def: any) => {
       contexts.push(def)
@@ -50,7 +54,6 @@ async function loadPlugin(allow: { sandboxPolicy?: boolean } = { sandboxPolicy: 
       const scope: Record<string, unknown> = { effect: (fn: () => unknown) => { const d = fn(); if (typeof d === 'function') effects.push(d as () => void) } }
       if (names.includes('systemPrompt')) scope.systemPrompt = systemPrompt
       if (names.includes('sandboxPolicy') && allow.sandboxPolicy === true) scope.sandboxPolicy = sandboxPolicy
-      // 只调用我们测试关注的注入；connection/webServer 等真实桥接路径由既有套件覆盖
       if (names.every((n) => n in scope)) cb(scope)
     },
     on(name, handler) {
@@ -71,112 +74,212 @@ async function loadPlugin(allow: { sandboxPolicy?: boolean } = { sandboxPolicy: 
     }
     return next()
   }
-  return { home, pkgDir, mod, ctx, contexts, preSteps, register, dispose, runPreStep }
+  const cleanup = (): void => {
+    for (const dispose of effects) { try { dispose() } catch { /* ignore */ } }
+    try { rmSync(stateDir, { recursive: true, force: true }) } catch { /* ignore */ }
+    try { rmSync(home, { recursive: true, force: true }) } catch { /* ignore */ }
+  }
+  return { home, stateDir, mod, ctx, contexts, preSteps, register, runPreStep, cleanup }
 }
 
-describe('v3.2.0 桥接宿主半：当前笔记运行时上下文 + 会话级 Vault 写授权', () => {
-  it('生成源码包含 active-note 上下文、写授权与独立 setup（不破坏预置的 pre-step）', () => {
+function writeLive(home: string, sessionId: string, now: number = Date.now(), vaultRoot = ''): void {
+  const w = writeBridgeLiveState(home, 'web', makeBridgeLiveState({ sessionId, vaultRoot, now }))
+  expect(w.ok).toBe(true)
+}
+
+describe('v3.3.0 桥接宿主半：连接会话门控 + 当前笔记上下文 + 写授权', () => {
+  it('生成源码含连接会话过滤、内存/文件心跳 TTL、精简上下文与写授权', () => {
     const src = bridgePluginSource()
     expect(src).toContain('obsidian:active-note')
     expect(src).toContain('bridgeSetupActiveNote')
+    expect(src).toContain('bridgeConnectedForSession')
+    expect(src).toContain('bridge-live.json')
+    expect(src).toContain('BRIDGE_LIVE_TTL_MS = 10000')
+    expect(src).toContain("text: (context)")
     expect(src).toContain('registerWritableRoot')
     expect(src).toContain('agent/pre-step')
     expect(src).toContain('systemPrompt')
+    expect(src).toContain('DSH_OBSIDIAN_BRIDGE_STATE_DIR')
   })
 
-  it('有 active-file.json 时：上下文只含路径/体量，不含正文；allowWrite 时 pre-step 注册写根，关闭后撤销', async () => {
+  it('仅连接会话（bridge-live sessionId 命中）获得精简上下文与写授权；其它会话为空/不授权；allowWrite 关闭后撤销', async () => {
     const t = await loadPlugin()
+    const vault = mkdtempSync(join(tmpdir(), 'dsh-active-vault-'))
     try {
-      const vault = mkdtempSync(join(tmpdir(), 'dsh-active-vault-'))
       const note = join(vault, '笔记 A.md')
       writeFileSync(note, 'SECRET_BODY_CONTENT 正文', 'utf8')
-      const state = {
-        version: 1,
+      writeLive(t.home, 's1', Date.now(), vault)
+      const w = writeActiveFileState(t.home, 'web', makeActiveFileState({
         path: note,
         relPath: '笔记 A.md',
         vaultRoot: vault,
         name: '笔记 A.md',
-        words: 5,
-        chars: 11,
+        text: 'SECRET_BODY_CONTENT 正文',
         allowWrite: true,
-        updatedAt: Date.now(),
-      }
-      writeFileSync(activeFileStatePath(t.home, 'web'), JSON.stringify(state), 'utf8')
-      expect(t.contexts).toHaveLength(1)
-      const ctxText = t.contexts[0]!.text()
+      }))
+      expect(w.ok).toBe(true)
+      // v3.3.0：运行时状态位于 %TEMP% 状态目录，不在已安装桥接包目录
+      expect(w.path).toBe(activeFileStatePath(t.home, 'web'))
+      expect(w.path).toContain('dsh-obsidian-bridge-state')
+      expect(w.path.replaceAll('\\', '/')).not.toContain('profiles/')
+
+      const ctxText = t.contexts[0]!.text({ session: { id: 's1' } })
       expect(ctxText).toContain(note)
       expect(ctxText).toContain('笔记 A.md')
       expect(ctxText).toContain('写入授权')
       expect(ctxText).not.toContain('SECRET_BODY_CONTENT')
-      expect(ctxText).not.toContain('正文')
+      expect(ctxText).not.toContain('使用规则：')
+      // 精简：上下文只留路径/体量与一句话规则
+      expect(ctxText.split('\n').length).toBeLessThanOrEqual(3)
+      expect(ctxText.length).toBeLessThan(360)
+      // 非连接会话 / 缺失 session context：完全不返回
+      expect(t.contexts[0]!.text({ session: { id: 's2' } })).toBe('')
+      expect(t.contexts[0]!.text({})).toBe('')
+      expect(t.contexts[0]!.text()).toBe('')
 
       const session = { id: 's1', surface: { nodes: [] } }
       const agent = { session, inbox: { nextStep: [], prepend: vi.fn() } }
       await t.runPreStep(agent)
       expect(t.register).toHaveBeenCalledWith(session, vault)
+      expect(agent.inbox.prepend).toHaveBeenCalled()
       const disposeFn = t.register.mock.results[0]?.value as ReturnType<typeof vi.fn>
       expect(disposeFn).toHaveBeenCalledTimes(0)
 
-      // 关闭写入授权：下一次 pre-step 撤销已有的写根；上下文仍提供路径
-      writeFileSync(activeFileStatePath(t.home, 'web'), JSON.stringify({ ...state, allowWrite: false }), 'utf8')
-      expect(t.contexts[0]!.text()).not.toContain('写入授权')
+      // 非连接会话 pre-step 不注册写根
+      const otherSession = { id: 's2', surface: { nodes: [] } }
+      const otherInbox = { nextStep: [], prepend: vi.fn() }
+      await t.runPreStep({ session: otherSession, inbox: otherInbox })
+      expect(t.register).toHaveBeenCalledTimes(1)
+      expect(otherInbox.prepend).not.toHaveBeenCalled()
+
+      // 关闭写入授权：下一次 pre-step / 轮询校验撤销已有写根；上下文仍提供路径
+      writeActiveFileState(t.home, 'web', makeActiveFileState({
+        path: note, relPath: '笔记 A.md', vaultRoot: vault, name: '笔记 A.md', text: 'x', allowWrite: false,
+      }))
+      const ctxNoWrite = t.contexts[0]!.text({ session: { id: 's1' } })
+      expect(ctxNoWrite).toContain(note)
+      expect(ctxNoWrite).not.toContain('写入授权')
       await t.runPreStep(agent)
       expect(disposeFn).toHaveBeenCalledTimes(1)
       expect(t.register).toHaveBeenCalledTimes(1)
 
       // 清空状态：上下文为空、再次 pre-step 不注册新根
-      rmSync(activeFileStatePath(t.home, 'web'), { force: true })
-      expect(t.contexts[0]!.text()).toBe('')
+      clearActiveFileState(t.home, 'web')
+      expect(t.contexts[0]!.text({ session: { id: 's1' } })).toBe('')
       await t.runPreStep(agent)
       expect(t.register).toHaveBeenCalledTimes(1)
-      rmSync(vault, { recursive: true, force: true })
     } finally {
-      rmSync(t.home, { recursive: true, force: true })
+      t.cleanup()
+      rmSync(vault, { recursive: true, force: true })
     }
   })
 
-  it('allowWrite 缺省/为 false、状态过期、笔记文件不存在时：不注册写根，上下文为空或仅路径', async () => {
+  it('心跳缺失/过期/会话不匹配时：上下文为空且不注册写根；allowWrite 缺省或笔记丢失时同样不授权', async () => {
     const t = await loadPlugin()
+    const vault = mkdtempSync(join(tmpdir(), 'dsh-active-vault-'))
     try {
-      const vault = mkdtempSync(join(tmpdir(), 'dsh-active-vault-'))
       const note = join(vault, 'n.md')
       writeFileSync(note, 'x', 'utf8')
-      const base = { version: 1, path: note, relPath: 'n.md', vaultRoot: vault, name: 'n.md', words: 1, chars: 1, updatedAt: Date.now() }
+      const writeState = (allowWrite: boolean, path = note): void => {
+        writeActiveFileState(t.home, 'web', makeActiveFileState({ path, relPath: 'n.md', vaultRoot: vault, name: 'n.md', text: 'x', allowWrite }))
+      }
       const session = { id: 's2', surface: { nodes: [] } }
       const agent = { session, inbox: { nextStep: [], prepend: vi.fn() } }
-      // 缺省 allowWrite：不注册
-      writeFileSync(activeFileStatePath(t.home, 'web'), JSON.stringify(base), 'utf8')
-      expect(t.contexts[0]!.text()).toContain(note)
+      writeState(true)
+      // 无心跳：完全不可见
+      expect(t.contexts[0]!.text({ session: { id: 's2' } })).toBe('')
       await t.runPreStep(agent)
       expect(t.register).not.toHaveBeenCalled()
-      // 过期：上下文为空、不注册
-      writeFileSync(activeFileStatePath(t.home, 'web'), JSON.stringify({ ...base, allowWrite: true, updatedAt: Date.now() - 25 * 60 * 60 * 1000 }), 'utf8')
-      expect(t.contexts[0]!.text()).toBe('')
+      expect(agent.inbox.prepend).not.toHaveBeenCalled()
+      // 心跳过期（>10s）
+      writeLive(t.home, 's2', Date.now() - BRIDGE_LIVE_TTL_MS - 100, vault)
+      expect(t.contexts[0]!.text({ session: { id: 's2' } })).toBe('')
+      await t.runPreStep(agent)
+      expect(t.register).not.toHaveBeenCalled()
+      // 会话 id 不匹配
+      writeLive(t.home, 's-other', Date.now(), vault)
+      expect(t.contexts[0]!.text({ session: { id: 's2' } })).toBe('')
+      await t.runPreStep(agent)
+      expect(t.register).not.toHaveBeenCalled()
+      // 心跳有效但 allowWrite 缺省：有上下文、不注册写根
+      writeLive(t.home, 's2', Date.now(), vault)
+      writeState(false)
+      expect(t.contexts[0]!.text({ session: { id: 's2' } })).toContain(note)
       await t.runPreStep(agent)
       expect(t.register).not.toHaveBeenCalled()
       // 笔记文件不存在：上下文为空
-      writeFileSync(activeFileStatePath(t.home, 'web'), JSON.stringify({ ...base, allowWrite: true, path: join(vault, 'missing.md') }), 'utf8')
-      expect(t.contexts[0]!.text()).toBe('')
-      rmSync(vault, { recursive: true, force: true })
+      writeState(true, join(vault, 'missing.md'))
+      expect(t.contexts[0]!.text({ session: { id: 's2' } })).toBe('')
+      await t.runPreStep(agent)
+      expect(t.register).not.toHaveBeenCalled()
     } finally {
-      rmSync(t.home, { recursive: true, force: true })
+      t.cleanup()
+      rmSync(vault, { recursive: true, force: true })
     }
   })
 
-  it('sandboxPolicy 服务缺失时：不抛错、上下文仍可用、不注册写根', async () => {
+  it('sandboxPolicy 服务缺失时：有连接心跳的上下文仍可用、不抛错、不注册写根', async () => {
     const t = await loadPlugin({ sandboxPolicy: false })
+    const vault = mkdtempSync(join(tmpdir(), 'dsh-active-vault-'))
     try {
-      const vault = mkdtempSync(join(tmpdir(), 'dsh-active-vault-'))
       const note = join(vault, 'n.md')
       writeFileSync(note, 'x', 'utf8')
-      writeFileSync(activeFileStatePath(t.home, 'web'), JSON.stringify({ version: 1, path: note, relPath: 'n.md', vaultRoot: vault, name: 'n.md', words: 1, chars: 1, allowWrite: true, updatedAt: Date.now() }), 'utf8')
-      expect(t.contexts[0]!.text()).toContain(note)
+      writeLive(t.home, 's3', Date.now(), vault)
+      writeActiveFileState(t.home, 'web', makeActiveFileState({ path: note, relPath: 'n.md', vaultRoot: vault, name: 'n.md', text: 'x', allowWrite: true }))
+      expect(t.contexts[0]!.text({ session: { id: 's3' } })).toContain(note)
       const session = { id: 's3', surface: { nodes: [] } }
       await expect(t.runPreStep({ session, inbox: { nextStep: [], prepend: vi.fn() } })).resolves.toEqual({ kind: 'enter', messages: [] })
       expect(t.register).not.toHaveBeenCalled()
-      rmSync(vault, { recursive: true, force: true })
     } finally {
-      rmSync(t.home, { recursive: true, force: true })
+      t.cleanup()
+      rmSync(vault, { recursive: true, force: true })
+    }
+  })
+
+  it('客户端半不可用时的通配会话 *（旧版 path/dom 兼容回退）：保留旧版全局上下文与写授权', async () => {
+    const t = await loadPlugin()
+    const vault = mkdtempSync(join(tmpdir(), 'dsh-active-vault-'))
+    try {
+      const note = join(vault, 'compat.md')
+      writeFileSync(note, 'x', 'utf8')
+      writeActiveFileState(t.home, 'web', makeActiveFileState({ path: note, relPath: 'compat.md', vaultRoot: vault, name: 'compat.md', text: 'x', allowWrite: true }))
+      // 无通配心跳前仍为空
+      expect(t.contexts[0]!.text({ session: { id: 'any-1' } })).toBe('')
+      writeLive(t.home, '*', Date.now(), vault)
+      const txt1 = t.contexts[0]!.text({ session: { id: 'any-1' } })
+      const txt2 = t.contexts[0]!.text({ session: { id: 'any-2' } })
+      expect(txt1).toContain(note)
+      expect(txt2).toContain(note)
+      expect(txt1).toContain('写入授权')
+      const session = { id: 'any-1', surface: { nodes: [] } }
+      await t.runPreStep({ session, inbox: { nextStep: [], prepend: vi.fn() } })
+      expect(t.register).toHaveBeenCalledWith(session, vault)
+    } finally {
+      t.cleanup()
+      rmSync(vault, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('v3.3.0 bridge-live 心跳状态文件（%TEMP% 状态目录）', () => {
+  it('写入/读取/过期/清空；路径不在 DSH_HOME profile 内', () => {
+    const home = mkdtempSync(join(tmpdir(), 'dsh-live-state-'))
+    try {
+      const now = 2_000_000_000_000
+      const state = makeBridgeLiveState({ sessionId: 's1', vaultRoot: 'D:\\vault', now })
+      const w = writeBridgeLiveState(home, 'web', state)
+      expect(w.ok).toBe(true)
+      expect(w.path).toContain('dsh-obsidian-bridge-state')
+      expect(w.path.replaceAll('\\', '/')).not.toContain('profiles/')
+      expect(readBridgeLiveState(home, 'web', now)?.sessionId).toBe('s1')
+      expect(readBridgeLiveState(home, 'web', now + BRIDGE_LIVE_TTL_MS + 1)).toBeNull()
+      // 未来时间超过容差
+      expect(readBridgeLiveState(home, 'web', now - 61_000)).toBeNull()
+      clearBridgeLiveState(home, 'web')
+      expect(readBridgeLiveState(home, 'web', now)).toBeNull()
+    } finally {
+      rmSync(bridgeStateDir(home, 'web'), { recursive: true, force: true })
+      rmSync(home, { recursive: true, force: true })
     }
   })
 })

@@ -267,13 +267,12 @@ export class DshSettingTab extends PluginSettingTab {
     const quickEl = addSection('settings.section.quick')
     const quickControlCard = addCard(quickEl, 'settings.quick.group.control')
     const quickMaintCard = addCard(quickEl, 'settings.quick.group.maintain')
-    const bridgeEl = addSection('settings.section.send')
+    const bridgeEl = addSection('settings.section.send', 'settings.section.send.desc')
     const bridgeSwitchCard = addCard(bridgeEl, 'settings.bridge.group.switch')
     const bridgeNoteCard = addCard(bridgeEl, 'settings.bridge.group.note')
     const bridgeInteractCard = addCard(bridgeEl, 'settings.bridge.group.interaction')
-    const serviceEl = addSection('settings.section.service', 'settings.section.service.desc')
+    const serviceEl = addSection('settings.section.service')
     const serviceStartupCard = addCard(serviceEl, 'settings.service.group.behavior')
-    const startupSummaryEl = serviceStartupCard.createDiv({ cls: 'dsh-card-summary' })
     const serviceOverridesCard = addCard(serviceEl, 'settings.service.group.overrides')
     const serviceEndpointCard = addCard(serviceEl, 'settings.service.group.endpoint')
     serviceEndpointCard.createDiv({ cls: 'dsh-card-summary', text: t('settings.endpoint.summary') })
@@ -571,17 +570,19 @@ export class DshSettingTab extends PluginSettingTab {
       )
 
     // 卸载并重装 DSH（保留聊天记录）：红色破坏性按钮，弹强确认
-    new Setting(quickMaintCard)
+    const cleanupSetting = new Setting(quickMaintCard)
       .setName(t('settings.cleanup.title'))
       .setDesc(t('settings.cleanup.desc'))
       .setClass('dsh-bridge-status-row')
-      .addButton((b) =>
-        markDestructive(b)
-          .setButtonText(t('settings.cleanup.btn'))
-          .onClick(() => {
-            this.plugin.openCleanReinstallModal()
-          }),
-      )
+    // 破坏性操作提示单独成段、标红（不混在普通说明里）
+    cleanupSetting.descEl.createDiv({ cls: 'dsh-settings-danger-note', text: t('settings.cleanup.warning') })
+    cleanupSetting.addButton((b) =>
+      markDestructive(b)
+        .setButtonText(t('settings.cleanup.btn'))
+        .onClick(() => {
+          this.plugin.openCleanReinstallModal()
+        }),
+    )
 
     const bridgeEnabled = this.plugin.settings.bridgeEnabled
     // v3.2.0：总开关。关闭必须先经 BridgeDisableModal 明确列出「失去哪些功能」，
@@ -943,16 +944,7 @@ export class DshSettingTab extends PluginSettingTab {
     // v3.2.0 最终布局：远程访问作为服务端点卡内的子块，排在端点字段与警告之后、测试连接之前
     serviceEndpointCard.appendChild(serviceRemoteBlock)
 
-    // 启动行为（启动行为卡置顶：自动启动 / 独立常驻 / 等待时间）
-    const paintStartupSummary = (): void => {
-      const on = t('settings.startup.on')
-      const off = t('settings.startup.off')
-      startupSummaryEl.setText(t('settings.startup.summary', {
-        auto: this.plugin.settings.autoStart ? on : off,
-        detached: this.plugin.settings.detached ? on : off,
-        s: String(this.plugin.settings.readyTimeoutSec),
-      }))
-    }
+    // 启动行为（启动行为卡置顶：自动启动 / 独立常驻 / 等待时间；不显示「当前：…」摘要）
     new Setting(serviceStartupCard)
       .setName(t('settings.autoStart.title'))
       .setDesc(t('settings.autoStart.desc'))
@@ -962,7 +954,6 @@ export class DshSettingTab extends PluginSettingTab {
           await this.plugin.saveSettings()
           // 只更新启动行为，不 dispose/不杀正在运行的任务（v3.2.0）
           this.plugin.applyStartupBehaviorChange()
-          paintStartupSummary()
         }),
       )
 
@@ -974,7 +965,6 @@ export class DshSettingTab extends PluginSettingTab {
           this.plugin.settings.detached = v
           await this.plugin.saveSettings()
           this.plugin.applyStartupBehaviorChange()
-          paintStartupSummary()
         }),
       )
 
@@ -992,10 +982,8 @@ export class DshSettingTab extends PluginSettingTab {
               void this.plugin.saveSettings()
               this.plugin.applyStartupBehaviorChange()
             })
-            paintStartupSummary()
           }),
       )
-    paintStartupSummary()
 
     // 高级覆盖：留空由插件生成命令（自动附加端点/TLS 参数），填写则原样使用
     new Setting(serviceOverridesCard)
