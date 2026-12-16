@@ -11,6 +11,15 @@ export interface ChangelogEntry {
 
 export const PLUGIN_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.3.3',
+    items: [
+      [
+        '**精简设置说明**：自动关联当前笔记、允许 DSH 写入当前 Vault、桥接分区与桥接说明弹窗，以及服务运行和 Profile/数据目录的全部说明只保留功能、关键行为和 AI 使用影响，去掉冗长实现细节与填写教学',
+        '**Settings copy shortened**: Associate the current note, Allow DSH to write to this vault, the Bridge section and bridge help dialog, and all Service runtime and Profile/data-directory descriptions now keep only what each feature does, key behavior and the AI impact, without long implementation details or fill-in tutorials',
+      ],
+    ],
+  },
+  {
     version: '3.3.2',
     items: [
       [

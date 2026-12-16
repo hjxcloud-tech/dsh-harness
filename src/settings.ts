@@ -172,8 +172,8 @@ export function isDefaultEndpointSettings(s: EndpointSettings): boolean {
 }
 
 export function startupCommandHint(): string {
-  // 第二句（v2.9.0）：说清「默认命令自动附加端点参数、自定义命令原样使用」——两者都是用户可见行为
-  return `${t('settings.command.hint')} ${t('settings.command.hint.endpoint')}`
+  // v3.3.3：启动命令说明只保留功能，不再追加端点参数与版本号教学
+  return t('settings.command.hint')
 }
 
 /** 「测试连接」结果（与 `main.testServiceConnection` 同形；只诊断，不改任何设置）。 */

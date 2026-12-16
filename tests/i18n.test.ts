@@ -155,10 +155,11 @@ describe('词典机检（双语齐全 + 占位符一致，v2.6.0 批量新增文
     expect(intro).toContain('不修改 DSH 源码')
     expect(intro).toContain('约 10 秒')
     const fn = i18nPair('bridge.help.fn')?.[0] ?? ''
-    expect(fn).toContain('开启时在 Obsidian 面板当前连接的 DSH 会话中保持一行当前笔记绝对路径')
-    expect(fn).toContain('关闭时不常驻')
-    expect(fn).toContain('模型也可能自行猜测')
-    expect(fn).toContain('dom/path')
+    expect(fn).toContain('当前笔记关联开启时')
+    expect(fn).toContain('输入 @ 仍默认推荐当前笔记')
+    expect(fn).toContain('模型可能自行猜测')
+    expect(fn.split('\n').length).toBeLessThanOrEqual(5)
+    expect(fn.length).toBeLessThan(520)
     const loc = i18nPair('bridge.help.location')?.[0] ?? ''
     expect(loc).toContain('系统临时目录')
     const safety = i18nPair('bridge.help.safety')?.[0] ?? ''
@@ -173,22 +174,32 @@ describe('词典机检（双语齐全 + 占位符一致，v2.6.0 批量新增文
     expect(i18nPair('cmd.stopDsh')?.[1]).toBe('Stop DSH processes')
   })
 
-  it('v3.3.2 说明：自动关联开=保持、关=按需，@ 默认推荐当前笔记，写明 AI 影响与写权限独立', () => {
+  it('v3.3.2 说明精简：当前笔记/写权限/桥接功能只留功能、AI 影响与关键行为', () => {
     const pair = i18nPair('settings.activeFile.desc')
     expect(pair?.[0]).toContain('开启：')
-    expect(pair?.[0]).toContain('保持一行当前笔记绝对路径')
-    expect(pair?.[0]).toContain('关闭：不常驻注入')
-    expect(pair?.[0]).toContain('推荐 · 当前笔记')
-    expect(pair?.[0]).toContain('对 AI 的影响')
-    expect(pair?.[0]).toContain('无关任务也会看到这一行')
-    expect(pair?.[0]).toContain('模型可能不知道你指哪篇')
-    expect(pair?.[1]).toContain('Recommended · Current note')
-    expect(pair?.[1]).toContain('AI impact')
-    expect(pair?.[1]).toContain('may guess')
+    expect(pair?.[0]).toContain('绝对路径（不含正文）')
+    expect(pair?.[0]).toContain('AI 更容易找对文件')
+    expect(pair?.[0]).toContain('无关任务时也会看到该路径')
+    expect(pair?.[0]).toContain('关闭：不常驻')
+    expect(pair?.[0]).toContain('输入 @ 仍默认推荐当前笔记')
+    expect(pair?.[0]?.length ?? 999).toBeLessThan(200)
+    expect(pair?.[1]).toContain('unrelated tasks in that session also see the path')
+    expect(pair?.[1]).toContain('typing @ still recommends the current note first')
+    expect(pair?.[1]?.length ?? 999).toBeLessThan(480)
     const allow = i18nPair('settings.activeNoteAllowWrite.desc')
-    expect(allow?.[0]).toContain('与「自动关联当前笔记」开关独立')
-    expect(allow?.[0]).toContain('不再写入提示词')
+    expect(allow?.[0]).toContain('允许面板当前连接的 DSH 会话直接写入当前 Vault')
+    expect(allow?.[0]).toContain('AI 修改或新建文件时可直接落盘')
+    expect(allow?.[0]).toContain('与「自动关联当前笔记」独立')
+    expect(allow?.[0]?.length ?? 999).toBeLessThan(180)
     expect(allow?.[1]).toContain('independent of “Associate the current note”')
+    expect(allow?.[1]?.length ?? 999).toBeLessThan(380)
+    const bridge = i18nPair('settings.section.send.desc')
+    expect(bridge?.[0]).toContain('官方补丁层加载')
+    expect(bridge?.[0]).toContain('约 10 秒失效')
+    expect(bridge?.[0]?.length ?? 999).toBeLessThan(180)
+    expect(bridge?.[1]).toContain('official patch layer')
+    expect(bridge?.[1]).toContain('about 10 seconds after disconnect')
+    expect(bridge?.[1]?.length ?? 999).toBeLessThan(380)
   })
 
   it('v2.9.0 服务地址 / 协议 / TLS / 测试连接文案齐备（缺键设置页会显示裸键名）', () => {
@@ -202,10 +213,35 @@ describe('词典机检（双语齐全 + 占位符一致，v2.6.0 批量新增文
       'settings.conn.title', 'settings.conn.test', 'settings.conn.testing', 'settings.conn.ok', 'settings.conn.http',
       'settings.conn.refused', 'settings.conn.timeout', 'settings.conn.tlsUntrusted', 'settings.conn.tlsChainUntrusted', 'settings.conn.tlsAltname',
       'settings.conn.tlsExpired', 'settings.conn.tlsOther', 'settings.conn.other',
-      'settings.command.hint.endpoint', 'diag.endpoint',
+      'diag.endpoint',
     ]) {
       expect(i18nPair(key), `缺键 ${key}`).toBeTruthy()
     }
+  })
+
+  it('v3.3.3 服务运行与 Profile 说明精简：只保留功能语义，不教参数/内部实现', () => {
+    const keys = [
+      'settings.host.desc', 'settings.port.desc', 'settings.scheme.desc',
+      'settings.tlsCert.desc', 'settings.tlsKey.desc', 'settings.tlsCa.desc',
+      'settings.tls.trustHint', 'settings.tls.missingWarn', 'settings.tls.needPair',
+      'settings.command.hint', 'settings.command.hostMismatch', 'settings.cwd.desc',
+      'settings.autoStart.desc', 'settings.detached.desc', 'settings.readyTimeout.desc',
+      'settings.endpoint.summary', 'settings.mobile.desc',
+      'settings.profile.pickDesc', 'settings.profile.newNameDesc', 'settings.profile.desc',
+      'settings.dshHome.desc', 'settings.dshHome.warn', 'settings.profile.warnPort', 'settings.profile.warnCmdMismatch',
+    ]
+    for (const key of keys) {
+      const pair = i18nPair(key)
+      expect(pair, `缺键 ${key}`).toBeTruthy()
+      expect(pair?.[0]?.length ?? 999, `${key} 中文长度`).toBeLessThan(110)
+      expect(pair?.[1]?.length ?? 999, `${key} 英文长度`).toBeLessThan(260)
+      expect(pair?.[0] ?? '', `${key} 中文不应教命令行参数`).not.toContain('--tls-cert')
+    }
+    expect(i18nPair('settings.scheme.desc')?.[0]).toBe('服务协议：HTTP 或 HTTPS；HTTPS 需填写证书与私钥。')
+    expect(i18nPair('settings.host.desc')?.[0]).toContain('默认仅本机可访问')
+    expect(i18nPair('settings.dshHome.desc')?.[0]).toContain('{current}')
+    expect(i18nPair('settings.readyTimeout.desc')?.[0]).toContain('{s}')
+    expect(i18nPair('settings.command.hint.endpoint')).toBeUndefined()
   })
 
   it('v2.9.0 离线文案改用 {addr}：中文 api.notRunning 仍含「DSH 服务未运行」，超时 / 进程退出措辞不变', () => {
