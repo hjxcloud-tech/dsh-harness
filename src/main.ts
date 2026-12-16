@@ -3263,13 +3263,14 @@ export default class DshHarnessPlugin extends Plugin {
 
   async loadSettings(): Promise<void> {
     const data = (await this.loadData()) as Partial<DshPluginSettings> | undefined
+    // v3.3.4：旧版（无迁移标记）默认开启自动关联；升级后首次加载强制关闭一次，之后尊重用户选择
+    const needsActiveFileDefaultOff = data !== undefined && data.activeFileContextMigratedOff !== true
     this.settings = { ...DEFAULT_SETTINGS, ...data }
     // v2.6.0：profile 归一（旧 data.json 无该键 → 默认 web；非法值退回 web）
     this.settings.profile = normalizeProfile(this.settings.profile)
     // v3.2.0：DSH_HOME 与桥接总开关归一（旧 data.json 无键 → 默认 ~/.dsh / 开启）
     this.settings.dshHome = String(this.settings.dshHome ?? '').trim()
     this.settings.bridgeEnabled = this.settings.bridgeEnabled !== false
-    this.settings.activeFileContext = this.settings.activeFileContext !== false
     this.settings.activeNoteAllowWrite = this.settings.activeNoteAllowWrite !== false
     // v3.2.0：持久化的 Node 运行时结构校验（脏 data.json 不阻断；失败则由离线/在线解析重建）
     const nr = this.settings.nodeRuntime as unknown
@@ -3318,6 +3319,11 @@ export default class DshHarnessPlugin extends Plugin {
     }
     // v2.8.0：填充写入方式归一（旧 data.json 无该键 → 默认 auto；脏值也归 auto）
     this.settings.bridgeInputMode = normalizeBridgeInputMode(this.settings.bridgeInputMode)
+    if (needsActiveFileDefaultOff) {
+      this.settings.activeFileContext = false
+      this.settings.activeFileContextMigratedOff = true
+      await this.saveSettings()
+    }
   }
 
   async saveSettings(): Promise<void> {

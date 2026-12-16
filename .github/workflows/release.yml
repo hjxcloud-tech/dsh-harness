@@ -68,7 +68,10 @@ jobs:
             --title "$tag" \
             --notes "DeepSeek Harness Obsidian plugin $tag
 
-          What's new in 3.3.3:
+          What's new in 3.3.4:
+          - Associate the current note is now off by default: it is turned off once on the first load after upgrading (later manual choices are respected), and the on-state description now ends with “may distract AI to some extent”
+
+          Earlier in 3.3.3:
           - Settings copy shortened: Associate the current note, Allow DSH to write to this vault, the Bridge section and bridge help dialog, and all Service runtime and Profile/data-directory descriptions now keep only what each feature does, key behavior and the AI impact, without long implementation details or fill-in tutorials
 
           Earlier in 3.3.2:

@@ -11,6 +11,15 @@ export interface ChangelogEntry {
 
 export const PLUGIN_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.3.4',
+    items: [
+      [
+        '**自动关联当前笔记改为默认关闭**：升级后首次加载自动关闭一次（之后尊重手动选择），开启时说明末尾同步补充「会一定程度分散AI注意力」',
+        '**Associate the current note is now off by default**: it is turned off once on the first load after upgrading (later manual choices are respected), and the on-state description now ends with “may distract AI to some extent”',
+      ],
+    ],
+  },
+  {
     version: '3.3.3',
     items: [
       [

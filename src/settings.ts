@@ -81,6 +81,8 @@ export interface DshPluginSettings {
    * 桥接包目录的 active-file.json；DSH 每轮对话据此知道当前文章，可直接要求修改。
    */
   activeFileContext: boolean
+  /** v3.3.4：一次性迁移标记——旧版默认开启，升级后首次加载自动关闭一次并置真，之后尊重用户选择。 */
+  activeFileContextMigratedOff: boolean
   /**
    * v3.2.0：允许 DSH 在当前会话内写入当前笔记所在的 Vault（仅当前会话的 fs 工具）。
    * 开启后桥接在 pre-step 调 `sandboxPolicy.registerWritableRoot(session, vaultRoot)`；
@@ -134,7 +136,8 @@ export const DEFAULT_SETTINGS: DshPluginSettings = {
   openPanelOnSend: true,
   bridgeToObsidian: 'auto',
   bridgeEnabled: true,
-  activeFileContext: true,
+  activeFileContext: false,
+  activeFileContextMigratedOff: true,
   activeNoteAllowWrite: true,
   bridgeInputMode: 'auto',
   bottomPadPx: 20,
