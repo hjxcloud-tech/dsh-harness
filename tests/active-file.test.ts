@@ -36,6 +36,8 @@ describe('active-file（当前笔记关联状态）', () => {
     expect(s.words).toBeGreaterThan(0)
     expect(s.chars).toBe(text.length)
     expect(s.updatedAt).toBe(1000)
+    expect(s.autoAssoc).toBe(true)
+    expect(makeActiveFileState({ path: 'D:\\vault\\note.md', relPath: 'note.md', vaultRoot: 'D:\\vault', name: 'note.md', text, autoAssoc: false }).autoAssoc).toBe(false)
     expect(JSON.stringify(s)).not.toContain('SECRET_BODY')
     expect(countActiveFileWords('中文 abc def')).toBe(4)
   })
@@ -43,19 +45,21 @@ describe('active-file（当前笔记关联状态）', () => {
   it('写入→读取→清空；v3.3.0 只落在 %TEMP% 的桥接状态目录（不写 DSH_HOME）', () => {
     const home = mkdtempSync(join(tmpdir(), 'dsh-active-file-'))
     try {
-      const s = makeActiveFileState({ path: 'D:\\vault\\note.md', relPath: 'note.md', vaultRoot: 'D:\\vault', name: 'note.md', text: 'hello', now: Date.now() })
+      const s = makeActiveFileState({ path: 'D:\\vault\\note.md', relPath: 'note.md', vaultRoot: 'D:\\vault', name: 'note.md', text: 'hello', now: Date.now(), autoAssoc: false })
       const w = writeActiveFileState(home, 'test', s)
       expect(w.ok).toBe(true)
       expect(w.path).toBe(activeFileStatePath(home, 'test'))
       expect(w.path).toBe(join(bridgeStateDir(home, 'test'), 'active-file.json'))
       expect(w.path.replaceAll('\\', '/')).not.toContain('profiles/')
       expect(w.path.replaceAll('\\', '/')).toContain('dsh-obsidian-bridge-state')
-      const raw = JSON.parse(readFileSync(w.path, 'utf8')) as { path: string; relPath: string }
+      const raw = JSON.parse(readFileSync(w.path, 'utf8')) as { path: string; relPath: string; autoAssoc: boolean }
       expect(raw.path).toBe(s.path)
       expect(raw.relPath).toBe('note.md')
+      expect(raw.autoAssoc).toBe(false)
       const got = readActiveFileState(home, 'test', Date.now())
       expect(got?.path).toBe(s.path)
       expect(got?.words).toBe(1)
+      expect(got?.autoAssoc).toBe(false)
       clearActiveFileState(home, 'test')
       expect(readActiveFileState(home, 'test')).toBeNull()
     } finally {
@@ -89,16 +93,18 @@ describe('active-file（当前笔记关联状态）', () => {
     }
   })
 
-  it('上下文文案包含绝对路径、相对路径、体量，并声明仅本次有效', () => {
+  it('上下文文案（v3.3.2）：只保留一行绝对路径与指代，不含规则、体量与写入授权', () => {
     const s = makeActiveFileState({ path: 'D:\\vault\\note.md', relPath: 'note.md', vaultRoot: 'D:\\vault', name: 'note.md', text: '一二三', now: 1 })
     const auto = buildActiveFileContext(s)
     expect(auto).toContain('D:\\vault\\note.md')
-    expect(auto).toContain('note.md')
-    expect(auto).toContain('本次用户消息')
-    expect(auto).toContain('不要主动修改')
+    expect(auto).toContain('Obsidian 当前笔记')
+    expect(auto).toContain('这篇')
+    expect(auto.split('\n').length).toBe(1)
+    expect(auto).not.toContain('不要主动修改')
+    expect(auto).not.toContain('写入授权')
     const mention = buildActiveFileContext(s, 'mention')
-    expect(mention).toContain('@')
     expect(mention).toContain('D:\\vault\\note.md')
+    expect(mention.split('\n').length).toBe(1)
   })
 
   it('formatVaultMention：绝对路径加引号；拒绝引号/控制字符', () => {

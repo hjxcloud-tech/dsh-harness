@@ -1593,10 +1593,12 @@ export default class DshHarnessPlugin extends Plugin {
 
   /**
    * 把当前 Obsidian 笔记的路径与体量写入 active-file.json（不写正文）。
-   * 仅当桥接开启、自动关联开启、DSH 面板已打开且当前文件是文本笔记时写入；不满足即清空状态。
+   * 仅当桥接开启、DSH 面板已打开且当前文件是文本笔记时写入；不满足即清空状态。
+   * v3.3.2：无论「自动关联当前笔记」开/关都监视当前笔记（供保持注入或按需注入使用）；
+   * 该开关只写入 autoAssoc 标志，由 DSH 侧决定保持注入还是仅显式提及时注入。
    */
   private async syncActiveFileContext(): Promise<void> {
-    if (!this.settings.bridgeEnabled || !this.settings.activeFileContext || this.currentFrame() === null) {
+    if (!this.settings.bridgeEnabled || this.currentFrame() === null) {
       this.clearActiveFileContext()
       this.lastVaultStateKey = ''
       this.pushVaultState(true)
@@ -1624,6 +1626,7 @@ export default class DshHarnessPlugin extends Plugin {
         name: file.name,
         text,
         allowWrite: this.settings.activeNoteAllowWrite,
+        autoAssoc: this.settings.activeFileContext,
       })
       const written = writeActiveFileState(this.dshHomeDir(), this.settings.profile, state)
       if (!written.ok) {
@@ -1636,7 +1639,7 @@ export default class DshHarnessPlugin extends Plugin {
     }
   }
 
-  /** 清空当前笔记关联（关面板/关桥接/关自动关联/卸载时调用）。 */
+  /** 清空当前笔记关联（关面板/关桥接/卸载时调用）。 */
   clearActiveFileContext(): void {
     this.activeNotePath = ''
     clearActiveFileState(this.dshHomeDir(), this.settings.profile)

@@ -1,14 +1,18 @@
 /**
- * 桥接插件宿主半的「当前 Obsidian 笔记」增量（v3.2.0；v3.3.0 连接感知）。
+ * 桥接插件宿主半的「当前 Obsidian 笔记」增量（v3.2.0；v3.3.0 连接感知；v3.3.2 保持/按需注入）。
  *
  * 由 Obsidian 插件在桥接开启且面板活跃时写 `bridge-live.json`（当前 DSH 会话心跳，10s TTL）
  * 与 `active-file.json`（当前笔记的路径/字数/是否允许写入，不写正文）；两者位于 `%TEMP%` 的
  * 桥接运行时状态目录（见 bridge-state-dir.ts），不再写入 DSH_HOME 的已安装包目录。
  * 本模块生成注入 DSH 桥接插件的内联代码：
  * 1. `systemPrompt.context` 注册 `obsidian:active-note`：仅当 `context.session.id` 命中
- *    心跳会话时返回精简上下文；其它会话返回空串；
- * 2. `agent/pre-step` 仅对连接会话、且 allowWrite 为真时注册 Vault 写根；心跳超时/会话切换/
- *    授权关闭时撤销（1s 轮询校验 + pre-step 校验）；
+ *    心跳会话且 `autoAssoc !== false`（自动关联开启）时返回一行最小当前笔记事实；自动关联关闭
+ *    或其它会话返回空串；
+ * 2. 自动关联关闭时，连接会话的 `agent/pre-step` 仅在最新用户消息明确提到
+ *    「当前笔记/当前文件/@当前笔记/@当前文件」时，按需投递一次同一行事实（选区 BRIDGES 行自带路径，不重复）；
+ *    同一消息不重复投递；
+ * 3. `agent/pre-step`/1s 轮询仅对连接会话、且 allowWrite 为真时注册 Vault 写根；与自动关联开关独立，
+ *    心跳超时/会话切换/授权关闭时撤销；写入授权不再写入提示词；
  * 3. 所有能力仍为特性探测 + try/catch，缺服务时静默停用。
  */
 
@@ -56,18 +60,12 @@ export function bridgeActiveNoteSource(): string {
     '    return p',
     '  } catch (_) { return null }',
     '}',
-    'function bridgeActiveNoteText(sessionId) {',
+    'function bridgeActiveNoteText(sessionId, force) {',
     '  try {',
     '    const a = bridgeActiveFileState(sessionId)',
     "    if (!a) return ''",
-    "    const label = (typeof a.relPath === 'string' && a.relPath !== '') ? a.relPath : ((typeof a.name === 'string' && a.name !== '') ? a.name : a.path)",
-    "    const size = (typeof a.chars === 'number' && a.chars > 0) ? ('，约 ' + a.chars + ' 字') : ''",
-    '    const lines = [',
-    "      '[Obsidian 当前笔记] ' + a.path + '（Vault：' + label + size + '）',",
-    "      '用户说「当前笔记/当前文件/这篇/文章」或 @当前笔记/@当前文件 即指此文件；按需 read，未要求不改。仅本会话有效。',",
-    '    ]',
-    "    if (a.allowWrite === true) lines.push('已获本 Vault 写入授权，仍仅按用户要求写入。')",
-    "    return lines.join('\\n')",
+    "    if (force !== true && a.autoAssoc === false) return ''",
+    "    return '[Obsidian 当前笔记] ' + a.path + '（用户说「当前笔记/当前文件/这篇/文章」或 @当前笔记/@当前文件 时指此文件）'",
     "  } catch (_) { return '' }",
     '}',
     'function bridgeSetupActiveNote(ctx) {',
@@ -75,6 +73,38 @@ export function bridgeActiveNoteSource(): string {
     '  let currentGrant = null',
     '  let wroteLog = false',
     '  let pollTimer = null',
+    '  const noteDemandSeen = {}',
+    '  function maybeInjectOnDemandNote(agent, messages) {',
+    '    try {',
+    "      const sid = String((agent && agent.session && agent.session.id) || '')",
+    "      if (!sid) return",
+    '      const a = bridgeActiveFileState(sid)',
+    "      if (!a || a.autoAssoc !== false) return",
+    "      const inbox = agent && agent.inbox",
+    "      if (!inbox || typeof inbox.prepend !== 'function') return",
+    '      const list = Array.isArray(messages) ? messages : []',
+    '      let lastUser = null',
+    "      let text = ''",
+    '      for (let i = list.length - 1; i >= 0; i--) {',
+    '        const m = list[i]',
+    "        if (!m || m.role !== 'user') continue",
+    '        const src = m.source',
+    "        if (src && (src.kind === BRIDGE_SOURCE_KIND || src.kind === 'runtime-context' || src.plugin === 'dsh-obsidian-bridge')) continue",
+    "        const t = typeof m === 'string' ? m : ((m.content || []).map((c) => (c && c.text) || '').join(''))",
+    '        if (t) { lastUser = m; text = t; break }',
+    '      }',
+    '      if (!lastUser) return',
+    '      if (BRIDGE_LINE_RE.test(text)) return',
+    '      if (!/(@?当前笔记|@?当前文件|current[- ]note|current[- ]file)/i.test(text)) return',
+    "      const demandKey = (typeof lastUser.id === 'string' ? lastUser.id : '') + '|' + text",
+    '      if (noteDemandSeen[sid] === demandKey) return',
+    '      const line = bridgeActiveNoteText(sid, true)',
+    '      if (!line) return',
+    "      const msg = { id: bridgeMessageId(), role: 'user', source: { kind: BRIDGE_SOURCE_KIND, form: 'notice', summary: '[Obsidian 当前笔记] 按需' }, content: [{ type: 'text', text: line }] }",
+    "      inbox.prepend('next-step', msg)",
+    '      noteDemandSeen[sid] = demandKey',
+    '    } catch (_) {}',
+    '  }',
     '  function releaseGrant() {',
     '    if (!currentGrant) return',
     '    const g = currentGrant',
@@ -128,8 +158,8 @@ export function bridgeActiveNoteSource(): string {
     '    })',
     '  } catch (_) {}',
     '  try {',
-    "    ctx.on('agent/pre-step', async ({ agent }, next) => {",
-    '      try { verifyGrant(); if (sandboxPolicy && agent && agent.session) applyGrant(agent.session) } catch (_) {}',
+    "    ctx.on('agent/pre-step', async ({ agent, messages }, next) => {",
+    '      try { verifyGrant(); if (sandboxPolicy && agent && agent.session) applyGrant(agent.session); maybeInjectOnDemandNote(agent, messages) } catch (_) {}',
     '      return next()',
     '    })',
     '  } catch (_) {}',

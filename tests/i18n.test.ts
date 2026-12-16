@@ -155,7 +155,9 @@ describe('词典机检（双语齐全 + 占位符一致，v2.6.0 批量新增文
     expect(intro).toContain('不修改 DSH 源码')
     expect(intro).toContain('约 10 秒')
     const fn = i18nPair('bridge.help.fn')?.[0] ?? ''
-    expect(fn).toContain('只对 Obsidian 面板当前连接的 DSH 会话生效')
+    expect(fn).toContain('开启时在 Obsidian 面板当前连接的 DSH 会话中保持一行当前笔记绝对路径')
+    expect(fn).toContain('关闭时不常驻')
+    expect(fn).toContain('模型也可能自行猜测')
     expect(fn).toContain('dom/path')
     const loc = i18nPair('bridge.help.location')?.[0] ?? ''
     expect(loc).toContain('系统临时目录')
@@ -169,6 +171,24 @@ describe('词典机检（双语齐全 + 占位符一致，v2.6.0 批量新增文
     expect(i18nPair('cmd.stopDsh')?.[0]).toBe('结束 DSH 进程')
     expect(i18nPair('settings.killDsh.title')?.[1]).toBe('Stop DSH processes')
     expect(i18nPair('cmd.stopDsh')?.[1]).toBe('Stop DSH processes')
+  })
+
+  it('v3.3.2 说明：自动关联开=保持、关=按需，@ 默认推荐当前笔记，写明 AI 影响与写权限独立', () => {
+    const pair = i18nPair('settings.activeFile.desc')
+    expect(pair?.[0]).toContain('开启：')
+    expect(pair?.[0]).toContain('保持一行当前笔记绝对路径')
+    expect(pair?.[0]).toContain('关闭：不常驻注入')
+    expect(pair?.[0]).toContain('推荐 · 当前笔记')
+    expect(pair?.[0]).toContain('对 AI 的影响')
+    expect(pair?.[0]).toContain('无关任务也会看到这一行')
+    expect(pair?.[0]).toContain('模型可能不知道你指哪篇')
+    expect(pair?.[1]).toContain('Recommended · Current note')
+    expect(pair?.[1]).toContain('AI impact')
+    expect(pair?.[1]).toContain('may guess')
+    const allow = i18nPair('settings.activeNoteAllowWrite.desc')
+    expect(allow?.[0]).toContain('与「自动关联当前笔记」开关独立')
+    expect(allow?.[0]).toContain('不再写入提示词')
+    expect(allow?.[1]).toContain('independent of “Associate the current note”')
   })
 
   it('v2.9.0 服务地址 / 协议 / TLS / 测试连接文案齐备（缺键设置页会显示裸键名）', () => {

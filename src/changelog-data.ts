@@ -11,6 +11,19 @@ export interface ChangelogEntry {
 
 export const PLUGIN_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.3.2',
+    items: [
+      [
+        '**自动关联当前笔记区分保持注入与按需注入**：开启时在 Obsidian 面板当前连接的 DSH 会话中保持一行当前笔记路径，关闭时不常驻、仅在选区发送、@ 引用或消息明确提到当前笔记/当前文件时按需提供；说明中写明开启利于模型定位但可能影响同会话无关任务，关闭减少干扰但可能无法识别模糊指代；关闭后输入 @ 时仍默认把 Obsidian 当前笔记排在候选第一位并标记「推荐 · 当前笔记」，选中即插入精确文件引用',
+        '**Auto-associate current note now has persistent and on-demand modes**: when on, one line with the current note path stays in the DSH session connected to the Obsidian panel; when off, nothing persists and the path is supplied only for selection sends, @ references, or messages explicitly mentioning the current note/current file. The UI explains that on helps locate the right note but also appears to unrelated tasks in that session, while off reduces noise but may not resolve vague references; with it off, typing @ still lists the current Obsidian note first with a “Recommended · Current note” label so picking it inserts an exact file mention',
+      ],
+      [
+        '**精简桥接提示词并静默管理写权限**：移除每会话单独的 `[BRIDGES 约定]` 双链消息（双链格式保留在选区编辑指令中），当前笔记提示只保留一行真实路径与指代，写入授权改由 sandbox 实际控制、不再写入提示词',
+        '**Bridge prompts tightened and write access kept silent**: the standalone `[BRIDGES 约定]` wikilink message is gone (wikilink format stays in selection edit instructions), the active-note prompt is one line with the real path and what it refers to, and vault write access is enforced by the sandbox instead of being announced in the prompt',
+      ],
+    ],
+  },
+  {
     version: '3.3.1',
     items: [
       [

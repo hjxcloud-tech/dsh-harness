@@ -68,7 +68,11 @@ jobs:
             --title "$tag" \
             --notes "DeepSeek Harness Obsidian plugin $tag
 
-          What's new in 3.3.1:
+          What's new in 3.3.2:
+          - Auto-associate current note now has persistent and on-demand modes: on keeps one line with the current note path in the DSH session connected to the Obsidian panel; off supplies it only for selection sends, @ references, or messages explicitly mentioning the current note/current file. The UI explains the AI trade-off: on helps locate the right note but also appears to unrelated tasks in that session; off reduces noise but may not resolve vague references; with it off, typing @ still lists the current Obsidian note first with a “Recommended · Current note” label so picking it inserts an exact file mention
+          - Bridge prompts tightened and write access kept silent: the standalone [BRIDGES 约定] wikilink message is gone (format stays in selection edit instructions), active-note context is one line with the real path and referent, and vault write access is enforced by the sandbox without being announced in the prompt
+
+          Earlier in 3.3.1:
           - Fixed two undescribed eslint directive comments flagged by store source review: the bridge runtime-state and state-directory files now include descriptions in their directive comments, and a directive-description check is part of the release gate
 
           Earlier in 3.3.0:

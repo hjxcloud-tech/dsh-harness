@@ -1,16 +1,14 @@
 /**
- * Obsidian 当前打开文件的上下文状态（v3.2.0）。
+ * Obsidian 当前打开文件的上下文状态（v3.2.0；v3.3.2 区分保持/按需注入）。
  *
- * 用户诉求：监视 Obsidian 当前打开的文件，能直接通过对话或 @ 修改文章。
- * 最小风险实现：
- * - Obsidian 侧只在**面板打开且桥接开启**时，把当前笔记的路径/相对路径/字数/时间戳写入
- *   桥接包目录下的 `active-file.json`（**不写正文**）；切笔记即更新，关面板/关桥接即清空。
- * - DSH 侧的桥接插件在 `agent/pre-step` 读到它，仅在「本轮确有新的用户文字消息、且不是选区编辑指令」
- *   时用一次性 inbox 提示模型当前笔记路径（模型自行用文件工具读取与修改），不写进聊天可见消息。
- * - 用户可用 `@当前笔记` / `@当前文件` 在文字里显式指向该笔记；上下文里带绝对路径，模型可据此读写。
- *
- * 这样正文不经过插件外传、每次对话最多一条短上下文；隐私与「不自动注入消息分散注意力」都收敛在
- * 一个用户可见的开关（设置页「自动关联当前笔记」）之下。
+ * - Obsidian 侧在**面板打开且桥接开启**时持续监视当前文本笔记，把路径/相对路径/体量/写入授权/
+ *   是否自动关联（autoAssoc）写入 `%TEMP%` 桥接状态目录的 `active-file.json`（不写正文）；切笔记即更新，
+ *   关面板/关桥接即清空。
+ * - `autoAssoc=true`（设置页「自动关联当前笔记」开启）：宿主半在 Obsidian 面板当前连接的 DSH 会话中
+ *   保持一行最小当前笔记事实（只含路径与指代，不写用法规则、不宣告写入授权）。
+ * - `autoAssoc=false`：宿主半不常驻当前笔记；只在选区发送、@ 文件引用、或用户消息明确写出
+ *   「当前笔记/当前文件/@当前笔记/@当前文件」时按需注入该行；模糊的「这篇」不保证命中。
+ * - 写入授权由 `allowWrite` 独立控制（不再写入提示词），由 sandbox 实际注册/撤销。
  */
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- Node builtin APIs (fs/path) are fully typed by the local tsconfig; the review scanner runs without Node type declarations and flags them as any. */
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -37,6 +35,8 @@ export interface ActiveFileState {
   chars: number
   /** 是否允许桥接宿主为当前会话注册 Vault 可写根（仅 fs 工具；默认关闭，由设置显式开启）。 */
   allowWrite: boolean
+  /** 是否保持注入当前笔记（设置页「自动关联当前笔记」）；false=仅按需（显式提及/选区/@）。 */
+  autoAssoc: boolean
   /** 写入时间戳。 */
   updatedAt: number
 }
@@ -64,6 +64,7 @@ export function makeActiveFileState(input: {
   text: string
   now?: number
   allowWrite?: boolean
+  autoAssoc?: boolean
 }): ActiveFileState {
   const now = input.now ?? Date.now()
   return {
@@ -75,6 +76,7 @@ export function makeActiveFileState(input: {
     words: countActiveFileWords(input.text),
     chars: String(input.text ?? '').length,
     allowWrite: input.allowWrite === true,
+    autoAssoc: input.autoAssoc !== false,
     updatedAt: now,
   }
 }
@@ -122,6 +124,7 @@ export function readActiveFileState(
       words: typeof raw.words === 'number' && Number.isFinite(raw.words) ? raw.words : 0,
       chars: typeof raw.chars === 'number' && Number.isFinite(raw.chars) ? raw.chars : 0,
       allowWrite: raw.allowWrite === true,
+      autoAssoc: raw.autoAssoc !== false,
       updatedAt: raw.updatedAt,
     }
   } catch {
@@ -245,15 +248,11 @@ export function buildVaultStatePayload(input: {
 }
 
 /**
- * 构造注入模型的一次性上下文文案（与桥接插件内联逻辑同义；单测锁定关键要素）。
- * 只给路径与体量，不给正文：模型用文件工具读取/修改，避免把整篇笔记塞进上下文。
+ * 构造当前笔记的最小事实文案（v3.3.2：一行纯事实，与桥接插件内联逻辑同义）。
+ * 只给绝对路径与指代语义，不给正文、不写用法规则、不宣告写入授权。
  */
 export function buildActiveFileContext(state: ActiveFileState, trigger: 'auto' | 'mention' = 'auto'): string {
-  const target = state.relPath !== '' ? state.relPath : state.name
-  const size = state.chars > 0 ? `约 ${state.chars} 字符 / ${state.words} 字` : ''
-  const hint = trigger === 'mention'
-    ? '用户用 @ 明确引用了这篇笔记。'
-    : '若本轮请求涉及当前笔记（如这篇/文章/改一下/续写/分析），请直接读取并修改该文件；若用户在问其它内容，忽略本条。'
-  return `[Obsidian 当前笔记] ${hint}\n目标文件：${state.path}\nVault 内路径：${target}${size !== '' ? `（${size}）` : ''}\n不要主动修改用户没有要求修改的文件；本说明仅对本次用户消息有效，随后忽略。`
+  const prefix = trigger === 'mention' ? '[Obsidian 当前笔记] ' : '[Obsidian 当前笔记] '
+  return `${prefix}${state.path}（用户说「当前笔记/当前文件/这篇/文章」或 @当前笔记/@当前文件 时指此文件）`
 }
 /* eslint-enable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- restore rules after the Node-API exemption for non-type-aware review scans */

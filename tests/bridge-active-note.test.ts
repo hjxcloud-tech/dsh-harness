@@ -28,7 +28,7 @@ async function loadPlugin(allow: { sandboxPolicy?: boolean } = { sandboxPolicy: 
   contexts: Array<{ name: string; order: number; text: (ctx?: unknown) => string; interpolate?: boolean }>
   preSteps: Array<(payload: any, next: () => Promise<any>) => Promise<any>>
   register: ReturnType<typeof vi.fn>
-  runPreStep: (agent: any) => Promise<any>
+  runPreStep: (agent: any, messages?: any[]) => Promise<any>
   cleanup: () => void
 }> {
   const home = mkdtempSync(join(tmpdir(), 'dsh-active-bridge-'))
@@ -65,8 +65,8 @@ async function loadPlugin(allow: { sandboxPolicy?: boolean } = { sandboxPolicy: 
     },
   }
   mod.apply(ctx)
-  const runPreStep = async (agent: any): Promise<any> => {
-    const payload = { agent, messages: [] }
+  const runPreStep = async (agent: any, messages: any[] = []): Promise<any> => {
+    const payload = { agent, messages }
     let next = async (): Promise<any> => ({ kind: 'enter', messages: [] })
     for (const handler of [...preSteps].reverse()) {
       const inner = next
@@ -88,10 +88,12 @@ function writeLive(home: string, sessionId: string, now: number = Date.now(), va
 }
 
 describe('v3.3.0 桥接宿主半：连接会话门控 + 当前笔记上下文 + 写授权', () => {
-  it('生成源码含连接会话过滤、内存/文件心跳 TTL、精简上下文与写授权', () => {
+  it('生成源码含连接会话过滤、内存/文件心跳 TTL、精简上下文、按需注入与写授权', () => {
     const src = bridgePluginSource()
     expect(src).toContain('obsidian:active-note')
     expect(src).toContain('bridgeSetupActiveNote')
+    expect(src).toContain('maybeInjectOnDemandNote')
+    expect(src).toContain('autoAssoc')
     expect(src).toContain('bridgeConnectedForSession')
     expect(src).toContain('bridge-live.json')
     expect(src).toContain('BRIDGE_LIVE_TTL_MS = 10000')
@@ -116,6 +118,7 @@ describe('v3.3.0 桥接宿主半：连接会话门控 + 当前笔记上下文 + 
         name: '笔记 A.md',
         text: 'SECRET_BODY_CONTENT 正文',
         allowWrite: true,
+        autoAssoc: true,
       }))
       expect(w.ok).toBe(true)
       // v3.3.0：运行时状态位于 %TEMP% 状态目录，不在已安装桥接包目录
@@ -126,12 +129,14 @@ describe('v3.3.0 桥接宿主半：连接会话门控 + 当前笔记上下文 + 
       const ctxText = t.contexts[0]!.text({ session: { id: 's1' } })
       expect(ctxText).toContain(note)
       expect(ctxText).toContain('笔记 A.md')
-      expect(ctxText).toContain('写入授权')
+      expect(ctxText).toContain('Obsidian 当前笔记')
       expect(ctxText).not.toContain('SECRET_BODY_CONTENT')
-      expect(ctxText).not.toContain('使用规则：')
-      // 精简：上下文只留路径/体量与一句话规则
-      expect(ctxText.split('\n').length).toBeLessThanOrEqual(3)
-      expect(ctxText.length).toBeLessThan(360)
+      expect(ctxText).not.toContain('写入授权')
+      expect(ctxText).not.toContain('按需 read')
+      expect(ctxText).not.toContain('已获')
+      // v3.3.2：自动关联开启时只保留一行纯事实
+      expect(ctxText.split('\n').length).toBe(1)
+      expect(ctxText.length).toBeLessThan(300)
       // 非连接会话 / 缺失 session context：完全不返回
       expect(t.contexts[0]!.text({ session: { id: 's2' } })).toBe('')
       expect(t.contexts[0]!.text({})).toBe('')
@@ -141,7 +146,8 @@ describe('v3.3.0 桥接宿主半：连接会话门控 + 当前笔记上下文 + 
       const agent = { session, inbox: { nextStep: [], prepend: vi.fn() } }
       await t.runPreStep(agent)
       expect(t.register).toHaveBeenCalledWith(session, vault)
-      expect(agent.inbox.prepend).toHaveBeenCalled()
+      // v3.3.2：不再每会话单独投递 [BRIDGES 约定] 消息
+      expect(agent.inbox.prepend).not.toHaveBeenCalled()
       const disposeFn = t.register.mock.results[0]?.value as ReturnType<typeof vi.fn>
       expect(disposeFn).toHaveBeenCalledTimes(0)
 
@@ -154,7 +160,7 @@ describe('v3.3.0 桥接宿主半：连接会话门控 + 当前笔记上下文 + 
 
       // 关闭写入授权：下一次 pre-step / 轮询校验撤销已有写根；上下文仍提供路径
       writeActiveFileState(t.home, 'web', makeActiveFileState({
-        path: note, relPath: '笔记 A.md', vaultRoot: vault, name: '笔记 A.md', text: 'x', allowWrite: false,
+        path: note, relPath: '笔记 A.md', vaultRoot: vault, name: '笔记 A.md', text: 'x', allowWrite: false, autoAssoc: true,
       }))
       const ctxNoWrite = t.contexts[0]!.text({ session: { id: 's1' } })
       expect(ctxNoWrite).toContain(note)
@@ -250,10 +256,86 @@ describe('v3.3.0 桥接宿主半：连接会话门控 + 当前笔记上下文 + 
       const txt2 = t.contexts[0]!.text({ session: { id: 'any-2' } })
       expect(txt1).toContain(note)
       expect(txt2).toContain(note)
-      expect(txt1).toContain('写入授权')
+      expect(txt1).not.toContain('写入授权')
       const session = { id: 'any-1', surface: { nodes: [] } }
       await t.runPreStep({ session, inbox: { nextStep: [], prepend: vi.fn() } })
       expect(t.register).toHaveBeenCalledWith(session, vault)
+    } finally {
+      t.cleanup()
+      rmSync(vault, { recursive: true, force: true })
+    }
+  })
+
+  it('v3.3.2 自动关联关闭（autoAssoc=false）：不保持注入；明确提到当前笔记/当前文件才按需注入一次，同一消息去重', async () => {
+    const t = await loadPlugin()
+    const vault = mkdtempSync(join(tmpdir(), 'dsh-active-vault-'))
+    try {
+      const note = join(vault, '按需.md')
+      writeFileSync(note, '正文', 'utf8')
+      writeLive(t.home, 's1', Date.now(), vault)
+      writeActiveFileState(t.home, 'web', makeActiveFileState({
+        path: note, relPath: '按需.md', vaultRoot: vault, name: '按需.md', text: '正文', allowWrite: true, autoAssoc: false,
+      }))
+      // 关闭自动关联：即使连接正常也不保持注入
+      expect(t.contexts[0]!.text({ session: { id: 's1' } })).toBe('')
+      const session = { id: 's1', surface: { nodes: [] } }
+      const prepend = vi.fn()
+      const agent = { session, inbox: { nextStep: [], prepend } }
+      // 普通无关消息：不注入
+      await t.runPreStep(agent, [{ id: 'u1', role: 'user', content: [{ type: 'text', text: '帮我查个 React 问题' }] }])
+      expect(prepend).not.toHaveBeenCalled()
+      // 明确提到「当前笔记」：按需投递一行真实路径
+      const msgCurrent = { id: 'u2', role: 'user', content: [{ type: 'text', text: '帮我看看当前笔记' }] }
+      await t.runPreStep(agent, [msgCurrent])
+      expect(prepend).toHaveBeenCalledTimes(1)
+      const notice = prepend.mock.calls[0]?.[1] as { source?: { summary?: string }; content?: Array<{ text?: string }> }
+      expect(prepend.mock.calls[0]?.[0]).toBe('next-step')
+      expect(notice.source?.summary).toBe('[Obsidian 当前笔记] 按需')
+      expect(notice.content?.[0]?.text).toContain(note)
+      expect(notice.content?.[0]?.text).toContain('Obsidian 当前笔记')
+      expect(notice.content?.[0]?.text).not.toContain('写入授权')
+      // 同一消息再次进入 pre-step：不重复投递
+      await t.runPreStep(agent, [msgCurrent])
+      expect(prepend).toHaveBeenCalledTimes(1)
+      // 模糊的「这篇」在按需模式下不猜；不注入
+      await t.runPreStep(agent, [{ id: 'u3', role: 'user', content: [{ type: 'text', text: '改一下这篇' }] }])
+      expect(prepend).toHaveBeenCalledTimes(1)
+      // @当前文件：再次按需注入
+      await t.runPreStep(agent, [{ id: 'u4', role: 'user', content: [{ type: 'text', text: '@当前文件 看下这个' }] }])
+      expect(prepend).toHaveBeenCalledTimes(2)
+      // 非连接会话：不按需注入，也不注册写根
+      const otherSession = { id: 's-other', surface: { nodes: [] } }
+      const otherPrepend = vi.fn()
+      await t.runPreStep({ session: otherSession, inbox: { nextStep: [], prepend: otherPrepend } }, [msgCurrent])
+      expect(otherPrepend).not.toHaveBeenCalled()
+      // 关闭自动关联不影响 allowWrite=true 的写根授权
+      expect(t.register).toHaveBeenCalledWith(session, vault)
+    } finally {
+      t.cleanup()
+      rmSync(vault, { recursive: true, force: true })
+    }
+  })
+
+  it('v3.3.2 按需模式下选区消息（BRIDGES 行）：只由编辑指令携带路径，不重复注入当前笔记上下文', async () => {
+    const t = await loadPlugin()
+    const vault = mkdtempSync(join(tmpdir(), 'dsh-active-vault-'))
+    try {
+      const note = join(vault, '选区.md')
+      writeFileSync(note, '第一行', 'utf8')
+      writeLive(t.home, 's1', Date.now(), vault)
+      writeActiveFileState(t.home, 'web', makeActiveFileState({
+        path: note, relPath: '选区.md', vaultRoot: vault, name: '选区.md', text: '第一行', allowWrite: false, autoAssoc: false,
+      }))
+      const session = { id: 's1', surface: { nodes: [] } }
+      const prepend = vi.fn()
+      const agent = { session, inbox: { nextStep: [], prepend } }
+      const line = `[ BRIDGES is delivering packages for you…… · 3 words · L1:1-L1:3 · ${note} · ] 改一下当前笔记`
+      await t.runPreStep(agent, [{ id: 'u1', role: 'user', content: [{ type: 'text', text: line }] }])
+      expect(prepend).toHaveBeenCalledTimes(1)
+      const notice = prepend.mock.calls[0]?.[1] as { source?: { summary?: string }; content?: Array<{ text?: string }> }
+      expect(notice.source?.summary).toContain('[BRIDGES 编辑指令]')
+      expect(notice.content?.[0]?.text).toContain(note)
+      expect(notice.content?.[0]?.text).not.toContain('[Obsidian 当前笔记]')
     } finally {
       t.cleanup()
       rmSync(vault, { recursive: true, force: true })

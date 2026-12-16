@@ -142,6 +142,7 @@ describe('v3.2.0 客户端半：原生 @obsidian 候选源', () => {
 
     const empty = await src.candidates({}, req(''))
     expect(empty.map((c: any) => c.name)).toEqual(['笔记 A', 'b'])
+    expect(empty[0].description).toContain('推荐 · 当前笔记')
     expect(empty[0].description).toContain('当前笔记')
     expect(empty.every((c: any) => c.icon === 'file' && c.section === 'Obsidian')).toBe(true)
     expect(JSON.stringify(empty)).not.toContain('SECRET_BODY')
@@ -151,6 +152,23 @@ describe('v3.2.0 客户端半：原生 @obsidian 候选源', () => {
     const quoted = await src.candidates({}, req('"D:\\vault\\sub\\b'))
     expect(quoted.map((c: any) => c.name)).toEqual(['b'])
     expect(await src.candidates({}, req('不存在的词'))).toEqual([])
+  })
+
+  it('v3.3.2 关闭自动关联（attach=false）时：@ 仍默认把 Obsidian 当前笔记排在第一位并标记推荐', async () => {
+    const client = loadClient()
+    const { ctx, sources } = makeCtx()
+    client.mod.apply(ctx)
+    const src = sources[0]
+    client.emit('message', { data: { type: 'dsh-vault-state', state: { ...sampleState(), defaults: { attach: false, allowWrite: false } } } })
+    const empty = await src.candidates({}, req(''))
+    expect(empty[0].name).toBe('笔记 A')
+    expect(empty[0].description).toContain('推荐 · 当前笔记')
+    // 输入关键词时，当前笔记若命中仍排第一；不命中则只返回匹配项
+    const matched = await src.candidates({}, req('b'))
+    expect(matched[0].name).toBe('b')
+    expect(matched[0].description).toContain('已打开')
+    const pick = src.onPick({ candidate: { value: empty[0].value } })
+    expect(pick.insert.ref).toBe('@"D:\\vault\\笔记 A.md"')
   })
 
   it('onPick 返回原生 mention（source=obsidian、file、clipboardText=ref）；codec 恒等；openReference 回传 Obsidian', async () => {
