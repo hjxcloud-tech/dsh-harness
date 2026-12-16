@@ -32,7 +32,7 @@ An Obsidian **desktop** plugin that runs, connects and manages [DeepSeek Harness
 - **Active-note editing & native @ menu** — the plugin watches the note open in Obsidian and gives DSH its path and size as context, so you can ask it to edit the article directly; typing `@` in DSH lists the current and open Obsidian notes, and typing keywords searches text notes across the vault to insert a native file mention. You can also use the command palette to insert an `@"absolute path"` mention. A session-scoped write grant lets DSH edit the vault, and the body is read by DSH only when needed.
 - **Shortcut passthrough & self-healing** — Obsidian global shortcuts still work inside the panel, and the bridge plus launch credential are refreshed automatically after DSH or plugin updates.
 - **Multi-profile coexistence & data isolation** — bind the panel to another DSH profile (e.g. `test`) or set a separate `DSH_HOME`; an isolated data directory keeps sessions, storages, profiles and installed plugins away from the default instance.
-- **Version-aware updates, official packages only** — install/reinstall targets the tested upper bound (3.3.0: DSH 0.3.0-rc.2); updates follow the channel you pick (stable / pushed rc & beta / alpha), the compatibility note follows the verified range, and same-named third-party npm packages are never mistaken for DSH.
+- **Version-aware updates, official packages only** — install/reinstall targets the tested upper bound (3.3.1: DSH 0.3.0-rc.2); updates follow the channel you pick (stable / pushed rc & beta / alpha), the compatibility note follows the verified range, and same-named third-party npm packages are never mistaken for DSH.
 - **Durable backup & repair, now two separate actions** — **One-click backup** copies chat history, plugins and config into a manual backup that automatic rotation never overwrites; **Repair from backup** takes a backup directory you enter or pick and uses it as the restore source while repairing chat history and config (a safety backup is made first); older-format sessions are left for DSH to migrate.
 - **Stop DSH processes** — explicitly stop only the DSH on the current port or every DSH process on this machine (desktop/external instances included), and keep it stopped; the panel shows "stopped manually" until you wake it or restart the service. Unrelated Node processes are never touched.
 - **Silent compatibility verdict** — version, live-bridge check and a read-only seam self-check above the verified upper bound are shown as plain text in the status row and settings, never as a dialog.
@@ -178,7 +178,7 @@ Thanks to [@chichilatte](https://github.com/chichilatte) for diagnosing and fixi
 - **当前笔记关联与原生 @ 菜单**：面板打开时监视 Obsidian 当前笔记，把路径/字数作为对话上下文（不传正文），只对面板当前连接的 DSH 会话生效，面板关闭或 Obsidian 退出后约 10 秒自动失效，其它 DSH 会话不受影响；在 DSH 输入框输入 `@` 会列出 Obsidian 当前笔记与已打开笔记，继续输入关键词可搜索 Vault 内文本笔记并插入文件引用；也可用命令面板「引用当前笔记（@ 到 DSH）」填入 `@"绝对路径"`；可授予当前会话 Vault 写入权限，由 DSH 工具直接改文件。
 - **快捷键透传与自愈**：面板内仍响应 Obsidian 全局快捷键；DSH 或插件更新后自动重写桥接、按新凭证重载面板。
 - **多 Profile 共存 + 独立数据目录**：面板可绑定另一个 profile（如 test），或设置独立 `DSH_HOME`，让 sessions、storages、profiles 与已装插件与默认实例隔离。
-- **重装钉住实测上界、只认官方包**：一键安装/重装固定安装实测适配版本（3.3.0 为 DSH 0.3.0-rc.2）；更新通道可选（仅正式版 / 跟随主推 rc & beta / 含 alpha），第三方同名 npm 包不会被当成本体。
+- **重装钉住实测上界、只认官方包**：一键安装/重装固定安装实测适配版本（3.3.1 为 DSH 0.3.0-rc.2）；更新通道可选（仅正式版 / 跟随主推 rc & beta / 含 alpha），第三方同名 npm 包不会被当成本体。
 - **备份与修复拆成两步**：「一键备份」把聊天记录、插件与配置复制成持久全量备份（永不被自动轮换覆盖）；「从备份修复」填入或从列表选择一份已有备份，以它作为恢复来源修复聊天记录与配置（修复前先为当前状态留保险备份）；格式更旧的会话留给 DSH 自行迁移。
 - **结束 DSH 进程**：可只结束当前端口的 DSH，或本机全部 DSH 进程（含桌面版/外部实例），结束后保持停止；面板显示「已手动结束」，点「唤醒干活」或设置页「重启服务」才恢复；不会误杀无关 Node 进程。
 - **适配判定静默呈现**：版本、桥接是否真正生效，以及高于上界时的只读触点自检，结论只写在状态横幅与设置页文字里，不弹窗。
@@ -214,7 +214,7 @@ Thanks to [@chichilatte](https://github.com/chichilatte) for diagnosing and fixi
 | 离线自动启动 / 进程独立常驻 | 开 / 开 | 服务运行按「启动行为 → 启动命令 → 服务端点与远程访问」排列，启动行为置顶：打开面板时端点无服务则拉起；关闭自动启动后，仍可点面板「唤醒干活」或「重启 DSH 服务」启动一次；常驻开启时 Obsidian 退出后 DSH 继续运行，常驻关闭时直接关闭窗口也会让 DSH 随 Obsidian 退出。两项对当前服务即时生效，不重启、不打断任务 |
 | 启动等待时间 | 300 秒 | 启动/重启服务时等待端口就绪的上限（60–600 秒）；首次启动可能需要 1–2 分钟；只影响等待端口，不改变面板加载预算 |
 | 启动命令 / 工作目录 | 空 | 留空＝由插件按上面的地址/端口/协议生成命令；填入则保留你的参数，插件只补缺失的 `--host` / `--tls-cert` / `--tls-key`（已有同名参数以命令为准）。一键安装用全局 CLI 时工作目录取 Vault 根（全新数据目录的默认工作区即 Vault）；原生 @ 菜单会列出当前/已打开笔记并搜索全库，不受 DSH 当前工作区限制（「引用当前笔记」命令与 `@"绝对路径"` 同样可用）；仓库形态仍用仓库目录 |
-| 一键安装 DSH 本体 | 按钮 | 先准备匹配 Node → 装依赖 → 克隆（实时百分比）→ 装依赖（进度条）→ 自动配置；装完钉住实测适配上界（3.3.0 为 DSH 0.3.0-rc.2）的全局 CLI；克隆地址可换代理镜像 |
+| 一键安装 DSH 本体 | 按钮 | 先准备匹配 Node → 装依赖 → 克隆（实时百分比）→ 装依赖（进度条）→ 自动配置；装完钉住实测适配上界（3.3.1 为 DSH 0.3.0-rc.2）的全局 CLI；克隆地址可换代理镜像 |
 | DSH 更新 | 跟随官方发布 | 启动后自动检查（默认 24 小时至多一次）+ 通道：仅正式版 / 跟随官方发布（含 rc、beta）/ 含 alpha；只有官方 GitHub 仓库已发布为 release 的版本才会被提示——npm 抢先收到预发布（`next` 标签）不推送；官方 release 查询不通时回退按 npm 判定，同行可手动检查、自定义更新镜像，绝不静默安装。安装/重装固定钉住实测上界，更新通道用于升级到更新的正式/预发布版本 |
 | 当前适配状态 | 行 | 显示版本与判定（已适配 ✓ / 已知不兼容 ✗ / 旧版或新版本 ⚠ / 桥接未生效 / 版本未能核验），同行可「重新检查」；只呈现文字，不弹窗 |
 | 一键备份 | 按钮 | 创建持久手动全量备份（聊天记录、附件、技能、插件与配置，永不被自动轮换/覆盖）；备份时短暂停服保证快照一致，完成后自动重启；只复制数据 |

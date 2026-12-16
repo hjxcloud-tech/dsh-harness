@@ -11,6 +11,15 @@ export interface ChangelogEntry {
 
 export const PLUGIN_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.3.1',
+    items: [
+      [
+        '**修复商店源码审核的两处 eslint 指令说明缺失**：为桥接运行时状态与状态目录文件的指令注释补全说明，并把指令说明检查加入发布前门禁',
+        '**Fixed two undescribed eslint directive comments flagged by store source review**: the bridge runtime-state and state-directory files now include descriptions in their directive comments, and a directive-description check is part of the release gate',
+      ],
+    ],
+  },
+  {
     version: '3.3.0',
     items: [
       [

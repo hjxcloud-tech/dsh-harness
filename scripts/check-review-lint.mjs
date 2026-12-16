@@ -14,6 +14,9 @@
  * 7. src/*.ts 不得用 eslint 指令禁用 **@typescript-eslint/no-deprecated**（v2.8.10 起）——商店源码审查
  *    对这条禁用直接判 Error（v2.8.9 Preview：`Disabling '@typescript-eslint/no-deprecated' is not allowed.`），
  *    废弃 API 必须真迁移或经本模块自声明的结构成员调用。
+ * 8. src/*.ts 的每条 eslint-disable/eslint-enable 指令必须带 `-- 说明`（v3.3.0 商店审核报
+ *    "Unexpected undescribed directive comment. Include descriptions to explain why the comment is necessary."；
+ *    本地 `npm run lint` 抓不到，必须在这里拦）。
  * 任一违规 exit 1。
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
@@ -53,6 +56,12 @@ for (const name of readdirSync(join(root, 'src')).filter((f) => f.endsWith('.ts'
   }
   // 内联静态样式赋值（仅字面量；含插值的模板串视为动态值，放行）
   code.split('\n').forEach((line, i) => {
+    const directive = /^\s*(?:\/\*|\/\/)\s*eslint-(?:disable|enable)(?:-next-line|-line)?\b/.exec(line)
+    if (directive && !/\s--\s+\S/.test(line)) {
+      errors.push(
+        `src/${name}:${String(i + 1)}: eslint 指令注释缺少 "-- 说明"（商店审核报 Unexpected undescribed directive comment）`,
+      )
+    }
     if (/\.style\.[A-Za-z]+\s*=\s*(['"])(?:(?!\1).)*\1/.test(line)) {
       errors.push(
         `src/${name}:${String(i + 1)}: 直接写内联静态样式（官方规则 obsidianmd/no-static-styles-assignment），改用 CSS 类或 setCssProps/setCssStyles`,
@@ -133,4 +142,4 @@ if (errors.length > 0) {
   for (const e of errors) console.error('  - ' + e)
   process.exit(1)
 }
-console.log('✓ review-style checks passed (eslint-disable pairing + manifest BOM/description + no static style assignment + lockfile official-registry/version)')
+console.log('✓ review-style checks passed (eslint-disable pairing/description + manifest BOM/description + no static style assignment + lockfile official-registry/version)')
