@@ -208,7 +208,7 @@ describe('词典机检（双语齐全 + 占位符一致，v2.6.0 批量新增文
     for (const key of [
       'settings.host.title', 'settings.host.desc', 'settings.host.invalid', 'settings.host.lanWarn',
       'settings.scheme.title', 'settings.scheme.desc', 'settings.scheme.http', 'settings.scheme.https',
-      'settings.tlsCert.title', 'settings.tlsCert.desc', 'settings.tlsKey.title', 'settings.tlsKey.desc',
+      'settings.tlsCert.title', 'settings.tlsKey.title',
       'settings.tlsCa.title', 'settings.tlsCa.desc', 'settings.tlsCa.placeholder',
       'settings.tls.trustHint', 'settings.tls.missingWarn', 'settings.tls.needPair',
       'settings.section.send.desc',
@@ -224,7 +224,7 @@ describe('词典机检（双语齐全 + 占位符一致，v2.6.0 批量新增文
   it('v3.3.3 服务运行与 Profile 说明精简：只保留功能语义，不教参数/内部实现', () => {
     const keys = [
       'settings.host.desc', 'settings.port.desc', 'settings.scheme.desc',
-      'settings.tlsCert.desc', 'settings.tlsKey.desc', 'settings.tlsCa.desc',
+      'settings.tlsCa.desc',
       'settings.tls.trustHint', 'settings.tls.missingWarn', 'settings.tls.needPair',
       'settings.command.hint', 'settings.command.hostMismatch', 'settings.cwd.desc',
       'settings.autoStart.desc', 'settings.detached.desc', 'settings.readyTimeout.desc',
@@ -257,6 +257,16 @@ describe('词典机检（双语齐全 + 占位符一致，v2.6.0 批量新增文
     expect(t('svc.exited', { code: '1' })).toContain('进程已退出')
     applyLocale('en')
     expect(t('api.notRunning', { addr: 'https://127.0.0.1:3443' })).toContain('not running')
+  })
+
+  it('v3.3.9 PEM 证书/私钥路径仅保留标题；有额外语义的 CA 说明继续保留', () => {
+    const settings = readFileSync(join(process.cwd(), 'src', 'settings.ts'), 'utf8')
+    expect(settings).not.toContain("t('settings.tlsCert.desc')")
+    expect(settings).not.toContain("t('settings.tlsKey.desc')")
+    expect(settings).toContain("t('settings.tlsCa.desc')")
+    expect(i18nPair('settings.tlsCert.desc')).toBeUndefined()
+    expect(i18nPair('settings.tlsKey.desc')).toBeUndefined()
+    expect(i18nPair('settings.tlsCa.desc')).toBeTruthy()
   })
 })
 

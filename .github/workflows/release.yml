@@ -68,7 +68,12 @@ jobs:
             --title "$tag" \
             --notes "DeepSeek Harness Obsidian plugin $tag
 
-          What's new in 3.3.8:
+          What's new in 3.3.9:
+          - Fixed first-enable failure on a fresh install when data.json does not exist (loadData returns null and is now treated as empty settings)
+          - Fixed the install progress modal remaining on “Preparing…” after a failure, passing through the actual reason and treating cancel separately; added reuse of DSH Desktop's bundled CLI on Windows and fixed spaced Windows launch paths
+          - Removed redundant PEM descriptions under the HTTPS certificate and private-key path titles while keeping the separate CA path guidance
+
+          Earlier in 3.3.8:
           - Fixed @ file links disappearing after selecting and clearing text in Obsidian: automatic BRIDGES line injection and removal now preserve native reference chips and the rest of the draft instead of rewriting the whole composer as plain text
 
           Earlier in 3.3.7:

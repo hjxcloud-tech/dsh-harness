@@ -11,6 +11,23 @@ export interface ChangelogEntry {
 
 export const PLUGIN_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.3.9',
+    items: [
+      [
+        '**修复全新安装启用即失败**：无 `data.json` 时 `loadData()` 返回 `null` 不再触发空引用，首次启用按默认设置正常加载',
+        '**Fixed failure when enabling a fresh install**: a missing `data.json` (`loadData()` returning `null`) no longer triggers a null dereference; first enable now loads defaults normally',
+      ],
+      [
+        '**修复一键配置失败后一直显示“准备中…”并支持复用 Windows 桌面版**：弹窗顶部显示失败状态与具体原因，取消不再计为失败；可识别 DSH 桌面版自带 CLI 并复用它，Windows 带空格的启动路径也能正确拉起',
+        '**Fixed the stuck “Preparing…” install state and added DSH Desktop reuse on Windows**: the progress modal now shows a failed state and the actual reason, cancelling is no longer treated as failure, the plugin can reuse DSH Desktop\'s bundled CLI, and spaced Windows launch paths now start correctly',
+      ],
+      [
+        '**精简 PEM 设置说明**：删除 HTTPS 证书与 HTTPS 私钥路径标题下与之同义的重复说明，保留独立 CA 路径的使用说明',
+        '**Tidied PEM settings copy**: removed the redundant descriptions under the HTTPS certificate and private-key PEM path titles, while keeping the separate CA path guidance',
+      ],
+    ],
+  },
+  {
     version: '3.3.8',
     items: [
       [

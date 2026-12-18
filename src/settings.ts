@@ -425,15 +425,23 @@ export class DshSettingTab extends PluginSettingTab {
           // 安装进度弹窗：步骤打勾（依赖已具备预标 ✓）+ 实时进度条
           const modal = new InstallProgressModal(this.app)
           modal.open()
-          const ok = await this.plugin.installWithPathPrompt((step, percent) => modal.update(percent ?? 0, step))
-          if (ok) {
-            modal.done()
-            window.setTimeout(() => modal.close(), 3000)
-          } else {
-            modal.fail()
+          try {
+            const result = await this.plugin.installWithPathPrompt((step, percent) => modal.update(percent ?? 0, step))
+            if (result.status === 'installed') {
+              modal.done()
+              window.setTimeout(() => modal.close(), 3000)
+            } else if (result.status === 'failed') {
+              modal.fail(result.message)
+            } else {
+              // 取消路径或复用桌面版内置 CLI：都不属于安装失败，不标红。
+              modal.close()
+            }
+          } catch (err) {
+            modal.fail(err instanceof Error ? err.message : String(err))
+          } finally {
+            b.setDisabled(false)
+            b.setButtonText(t('settings.install.btn'))
           }
-          b.setDisabled(false)
-          b.setButtonText(t('settings.install.btn'))
         }),
       )
 
@@ -895,7 +903,6 @@ export class DshSettingTab extends PluginSettingTab {
 
     new Setting(serviceEndpointCard)
       .setName(t('settings.tlsCert.title'))
-      .setDesc(t('settings.tlsCert.desc'))
       .addText((tEl) =>
         tEl.setValue(this.plugin.settings.tlsCertPath).onChange((v) => {
           this.plugin.settings.tlsCertPath = v.trim()
@@ -910,7 +917,6 @@ export class DshSettingTab extends PluginSettingTab {
 
     new Setting(serviceEndpointCard)
       .setName(t('settings.tlsKey.title'))
-      .setDesc(t('settings.tlsKey.desc'))
       .addText((tEl) =>
         tEl.setValue(this.plugin.settings.tlsKeyPath).onChange((v) => {
           this.plugin.settings.tlsKeyPath = v.trim()

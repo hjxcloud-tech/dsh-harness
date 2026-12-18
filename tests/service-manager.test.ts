@@ -32,6 +32,7 @@ import {
   repoStartupTail,
   tokenizeCommand,
   unregisterManagedProc,
+  winCmdRunLine,
   type DshSpawnDeps,
   type EmbedAdmission,
   type ProcRow,
@@ -109,6 +110,37 @@ describe('renderCommand / tokenizeCommand（v2.9.0：引号感知分词）', () 
       command: 'dsh',
       args: ['web', '--port', '8443', '--tls-cert', 'C:\\my certs\\ca.pem'],
     })
+  })
+})
+
+describe('winCmdRunLine（v3.3.9：cmd /S /C 外层引号）', () => {
+  const spacedCli = 'C:\\Users\\Yang\\AppData\\Local\\Programs\\DeepSeek Harness\\resources\\runtime\\cli\\bin\\dsh.cmd'
+
+  it('带空格可执行路径 + 日志重定向：整条 /c 命令外层再加一对引号', () => {
+    const redirect = ' > "%TEMP%\\dsh-web-out-3080.log" 2>&1'
+    const line = winCmdRunLine(spacedCli, ['web', '--port', '3080', '--no-open'], redirect)
+    expect(line).toBe(
+      `cmd.exe /d /s /c ""${spacedCli}" web --port 3080 --no-open > "%TEMP%\\dsh-web-out-3080.log" 2>&1"`,
+    )
+    // /S /C 剥掉最外层首尾引号后，可执行路径自身的引号仍完整。
+    expect(line.slice('cmd.exe /d /s /c '.length)).toBe(
+      `""${spacedCli}" web --port 3080 --no-open > "%TEMP%\\dsh-web-out-3080.log" 2>&1"`,
+    )
+  })
+
+  it('带空格可执行路径无重定向时同样外层包裹', () => {
+    expect(winCmdRunLine(spacedCli, ['web', '--port', '3080'])).toBe(
+      `cmd.exe /d /s /c ""${spacedCli}" web --port 3080"`,
+    )
+  })
+
+  it('无空格命令保持原有参数分词与重定向', () => {
+    expect(winCmdRunLine('dsh', ['web', '--port', '3080'], ' > "%TEMP%\\dsh-web-out-3080.log" 2>&1')).toBe(
+      'cmd.exe /d /s /c "dsh web --port 3080 > "%TEMP%\\dsh-web-out-3080.log" 2>&1"',
+    )
+    expect(winCmdRunLine('pnpm', ['dsh', 'web', '--port', '3080'])).toBe(
+      'cmd.exe /d /s /c "pnpm dsh web --port 3080"',
+    )
   })
 })
 

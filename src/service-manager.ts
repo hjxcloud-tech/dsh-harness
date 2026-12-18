@@ -640,6 +640,16 @@ function winQuoted(part: string): string {
 }
 
 /**
+ * 生成 VBS `WScript.Shell.Run` 使用的 cmd 行。
+ * `cmd.exe /d /s /c` 会剥掉整串的首尾引号；在命令最外层再包一对引号，
+ * 才能保住带空格可执行路径自身的引号（即使同时带日志重定向）。
+ */
+export function winCmdRunLine(command: string, args: string[], redirect = ''): string {
+  const cmdLine = [winQuoted(command), ...args.map(winQuoted)].join(' ')
+  return `cmd.exe /d /s /c "${cmdLine}${redirect}"`
+}
+
+/**
  * Windows 脚本宿主路径（v2.9.7）：优先用 `%SystemRoot%\System32\wscript.exe` 绝对路径。
  *
  * 为什么不能只给裸名：`spawn('wscript.exe')` 由 libuv 按**子进程 env 的 PATH** 解析，
@@ -669,16 +679,16 @@ export function winScriptHostPath(env: NodeJS.ProcessEnv = process.env): string 
  * wscript 以 bWaitOnReturn=True 常驻到服务退出，退出码随 cmd 传递，便于诊断。
  */
 function winSpawnHidden(command: string, args: string[], cwd: string, detached: boolean, env: NodeJS.ProcessEnv): SpawnedProcess {
-  const cmdLine = [winQuoted(command), ...args.map(winQuoted)].join(' ')
   // 启动输出重定向到日志（token URL 捕获）：%TEMP% 由 cmd 展开，避免用户名含空格/非 ASCII 的引号问题
   const redirect = pendingLaunchLog !== null ? ` > "%TEMP%\\${basename(pendingLaunchLog)}" 2>&1` : ''
+  const runLine = winCmdRunLine(command, args, redirect)
   const vbsPath = join(tmpdir(), `dsh-launch-${process.pid}-${Date.now()}.vbs`)
   // UTF-16LE 带 BOM：wscript 按 Unicode 解析，路径含非 ASCII（如中文用户名）也不乱码
   // On Error Resume Next：个别宿主下 Run 返回 Nothing 会抛「缺少对象」，容错后仍可启动
   const body =
     'Set sh = CreateObject("WScript.Shell")\r\n' +
     'On Error Resume Next\r\n' +
-    `Set ex = sh.Run("cmd.exe /d /s /c ${(cmdLine + redirect).replaceAll('"', '""')}", 0, True)\r\n` +
+    `Set ex = sh.Run("${runLine.replaceAll('"', '""')}", 0, True)\r\n` +
     'If Err.Number = 0 And Not ex Is Nothing Then WScript.Quit ex.ExitCode\r\n'
   writeFileSync(vbsPath, '\uFEFF' + body, 'utf16le')
   // v2.8.11：env 必须在这里注入——wscript → cmd.exe → npm.cmd/pnpm.cmd → node 整条链继承它，

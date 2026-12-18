@@ -818,17 +818,28 @@ export class DshView extends ItemView {
     const report = (step: string, percent?: number): void => {
       modal.update(percent ?? 0, step)
     }
-    void this.plugin.installWithPathPrompt(report).then((ok) => {
+    void this.plugin.installWithPathPrompt(report).then((result) => {
       btn.removeAttribute('disabled')
-      if (ok) {
+      if (result.status === 'installed') {
         modal.done()
         window.setTimeout(() => modal.close(), 3000)
         btn.textContent = t('view.install.starting')
         void this.refresh()
+      } else if (result.status === 'reused') {
+        modal.close()
+        btn.textContent = t('view.install.btn')
+        void this.refresh()
+      } else if (result.status === 'cancelled') {
+        modal.close()
+        btn.textContent = t('view.install.btn')
       } else {
-        modal.fail()
+        modal.fail(result.message)
         btn.textContent = t('view.install.btn')
       }
+    }).catch((err: unknown) => {
+      btn.removeAttribute('disabled')
+      btn.textContent = t('view.install.btn')
+      modal.fail(err instanceof Error ? err.message : String(err))
     })
   }
 }

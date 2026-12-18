@@ -4,6 +4,7 @@ import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DSH_ADAPTED_MAX_TESTED } from './compat'
+import { bundledDshCliAtRoot } from './desktop-dsh'
 import { isDshRepo } from './detector'
 import { hasBin as hasBinInEnv, invalidateRefreshedPath, refreshedEnv } from './exec-env'
 import { t } from './i18n'
@@ -705,6 +706,9 @@ export async function installDsh(
   // 目录门禁先于 Node 下载：已存在但不是 DSH 仓库且不可清理 → 直接拒绝，不白下 Node
   const existed = existsSync(targetDir)
   const reuseRepo = existed && isDshRepo(targetDir)
+  if (existed && !reuseRepo && bundledDshCliAtRoot(targetDir) !== null) {
+    return { ok: false, message: t('install.desktopAppDir', { dir: targetDir }), ...planEvidence }
+  }
   if (existed && !reuseRepo && !isRescuableDir(targetDir)) {
     return { ok: false, message: t('install.notDsh', { dir: targetDir }), ...planEvidence }
   }

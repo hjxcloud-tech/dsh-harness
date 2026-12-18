@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -478,6 +478,28 @@ describe('installDsh', () => {
     expect(r.message).toContain('更换安装目录')
     expect(ensureCalled).toBe(false)
     rmSync(plain, { recursive: true, force: true })
+  })
+
+  it.skipIf(process.platform !== 'win32')('v3.3.9：Windows 桌面版程序目录返回专用提示，不删文件、不触发安装器执行', async () => {
+    const desktopApp = tempDir('dsh-desktop-app-')
+    const cliBin = join(desktopApp, 'resources', 'runtime', 'cli', 'bin')
+    mkdirSync(cliBin, { recursive: true })
+    writeFileSync(join(cliBin, 'dsh.cmd'), '@echo off\r\n')
+    writeFileSync(join(desktopApp, 'DeepSeek Harness.exe'), 'keep-me')
+    let ensureCalled = false
+    const r = await installDsh(desktopApp, {
+      exec: fakeExec({}),
+      ensureNode: async () => {
+        ensureCalled = true
+        return nodeOk()
+      },
+    })
+    expect(r.ok).toBe(false)
+    expect(r.message).toContain('桌面版程序目录')
+    expect(r.message).toContain(desktopApp)
+    expect(ensureCalled).toBe(false)
+    expect(existsSync(join(desktopApp, 'DeepSeek Harness.exe'))).toBe(true)
+    rmSync(desktopApp, { recursive: true, force: true })
   })
 
   it('空目录（上次克隆残留）会被清理后重试克隆', async () => {

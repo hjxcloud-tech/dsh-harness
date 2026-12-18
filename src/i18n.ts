@@ -271,9 +271,7 @@ const dict: Record<string, [string, string]> = {
   'settings.scheme.http': ['HTTP', 'HTTP'],
   'settings.scheme.https': ['HTTPS', 'HTTPS'],
   'settings.tlsCert.title': ['HTTPS 证书 PEM 路径', 'HTTPS certificate PEM path'],
-  'settings.tlsCert.desc': ['HTTPS 服务器证书的 PEM 文件路径。', 'Path to the HTTPS server certificate PEM file.'],
   'settings.tlsKey.title': ['HTTPS 私钥 PEM 路径', 'HTTPS private key PEM path'],
-  'settings.tlsKey.desc': ['HTTPS 私钥的 PEM 文件路径。', 'Path to the HTTPS private key PEM file.'],
   'settings.tlsCa.title': ['CA 证书 PEM 路径（可选）', 'CA certificate PEM path (optional)'],
   'settings.tlsCa.desc': ['可选。证书由独立 CA 签发时，填 CA 证书 PEM 路径；留空则使用上面的证书。', 'Optional. CA certificate PEM path when issued by a separate CA; leave empty to use the certificate above.'],
   'settings.tlsCa.placeholder': ['留空＝使用上面的证书', 'Empty = use the certificate above'],
@@ -426,6 +424,7 @@ const dict: Record<string, [string, string]> = {
   'modal.installProgressDone': ['全部完成', 'All done'],
   'modal.installProgressDoneHint': ['安装完成，可关闭窗口。', 'Installation complete — you can close this window.'],
   'modal.installProgressHint': ['通常需要几分钟；关闭此窗口不会中断安装，完成后会提示结果。', 'Usually takes a few minutes; closing this window does not stop the install — you will be notified when it finishes.'],
+  'modal.installProgressFailedTitle': ['安装失败', 'Installation failed'],
   'modal.installProgressFail': ['安装未完成，请查看错误提示后重试。', 'Installation did not finish — check the error message and try again.'],
   'modal.installProgressFailHint': ['可关闭窗口后重试；已完成的步骤不会重复下载。', 'You can close this window and retry; completed steps are reused.'],
   'modal.elapsed': ['已用时 {sec} 秒', 'elapsed {sec}s'],
@@ -591,11 +590,13 @@ const dict: Record<string, [string, string]> = {
   'notice.restartFailed': ['重启失败：{msg}', 'Restart failed: {msg}'],
   'notice.installing': ['开始安装 DeepSeek Harness…', 'Installing DeepSeek Harness…'],
   'notice.installDirEmpty': ['安装目录不能为空', 'The install directory cannot be empty'],
+  'notice.desktopCliReused': ['已复用 DSH 桌面版自带 CLI：{path}', 'Using DSH Desktop\'s bundled CLI: {path}'],
 
   // ---- 安装器 ----
   'install.dirEmpty': ['安装目录为空：请在设置中填写安装目录', 'The install directory is empty: fill it in Settings'],
   'install.found': ['检测到已安装的 DSH 仓库：{dir}', 'Found an existing DSH repo: {dir}'],
   'install.notDsh': ['目录已存在但不是 DSH 仓库：{dir}。为避免覆盖数据，请更换安装目录或手动处理', 'The directory exists but is not a DSH repo: {dir}. To avoid overwriting data, choose another directory or handle it manually'],
+  'install.desktopAppDir': ['该目录是 DSH 桌面版程序目录，不是源码仓库：{dir}。未改动任何文件；请使用「一键配置 DSH」或「一键检测」复用其自带 CLI，或更换安装目录', 'This is the DSH Desktop program directory, not a source repository: {dir}. Nothing was changed; use “Configure DSH” or “Detect” to reuse its bundled CLI, or choose another directory'],
   'install.step.git': ['git 环境', 'git'],
   'install.step.node': ['Node.js 运行时', 'Node.js runtime'],
   'install.step.pnpm': ['pnpm', 'pnpm'],
@@ -739,6 +740,7 @@ const dict: Record<string, [string, string]> = {
   'detect.path': ['已检测到 dsh（PATH 中），启动命令已设为 dsh web --port {port}', 'dsh found on PATH; startup command set to dsh web --port {port}'],
   'detect.notFound': ['未检测到 DeepSeek Harness 仓库：请先从 github.com/deepseek-ai/deepseek-harness 获取源码，或在设置中手动填写启动命令与工作目录', 'No DeepSeek Harness repo detected: get the source from github.com/deepseek-ai/deepseek-harness, or fill in the startup command and working directory manually in Settings'],
   'detect.found': ['已检测到 DSH 仓库：{dir}；启动命令：{cmd}', 'DSH repo detected: {dir}; startup command: {cmd}'],
+  'detect.desktop': ['已检测到 DSH 桌面版自带 CLI：{path}；启动命令已配置为复用它', 'Found DSH Desktop\'s bundled CLI: {path}; startup command now uses it'],
 
   // ---- DSH RPC API ----
   'api.timeout': ['请求 DSH 超时（{ms}ms）', 'DSH request timed out ({ms}ms)'],

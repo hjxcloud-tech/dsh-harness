@@ -1,0 +1,5 @@
+runLine=cmd.exe /d /s /c ""C:\Users\Lenovo\AppData\Local\Temp\dsh-quote-w6GSo1\DeepSeek Harness\resources\runtime\cli\bin\probe.cmd" web --port 3080 --no-open > "C:\Users\Lenovo\AppData\Local\Temp\dsh-quote-w6GSo1\probe-output.log" 2>&1"
+cscript_status=0
+log_exists=true
+log="PROBE_OK web --port 3080 --no-open\r\n"
+PASS=true

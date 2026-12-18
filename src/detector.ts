@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { hasBin } from './exec-env'
 import { t } from './i18n'
 import { isOfficialDshCheckout, readDshPackageIdentity } from './dsh-identity'
+import { bundledDshStartupCommand, locateBundledDshCli } from './desktop-dsh'
 
 /** 检测选项（测试可注入）。 */
 export interface DetectOptions {
@@ -14,6 +15,8 @@ export interface DetectOptions {
   hasBin?: (name: string) => boolean
   /** v2.6.0：目标 profile（缺省 web）。非 web 时生成 `dsh --profile <p> …` 主程序形态命令。 */
   profile?: string
+  /** v3.3.9：Windows 桌面版自带 CLI（缺省自动探测；测试显式传 null 可隔离本机环境）。 */
+  bundledDshCli?: string | null
 }
 
 /** 一键检测结果。 */
@@ -73,7 +76,8 @@ export function defaultCandidates(cwd: string, homeDir = homedir()): string[] {
  * 一键检测并生成启动配置：
  * 1. PATH 中有 dsh → 直接使用 `dsh web --port {port}`；
  * 2. 否则在候选目录中定位 DSH 仓库 → pnpm 可用用 pnpm，否则 npm；
- * 3. 均未命中 → found=false 并给出指引。
+ * 3. 仍无仓库 → Windows 上尝试复用 DSH 桌面版自带 CLI；
+ * 4. 均未命中 → found=false 并给出指引。
  */
 export function detectDshConfig(
   current: { cwd: string },
@@ -97,6 +101,15 @@ export function detectDshConfig(
 
   const repoDir = locateDshRepoDir(opts.candidates ?? defaultCandidates(current.cwd, homeDir))
   if (!repoDir) {
+    const bundledCli = opts.bundledDshCli === undefined ? locateBundledDshCli() : opts.bundledDshCli
+    if (bundledCli !== null) {
+      return {
+        found: true,
+        startupCommand: bundledDshStartupCommand(bundledCli, profile),
+        startupCwd: current.cwd,
+        message: t('detect.desktop', { path: bundledCli }),
+      }
+    }
     return {
       found: false,
       startupCommand: '',

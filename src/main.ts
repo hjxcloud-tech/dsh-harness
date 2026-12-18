@@ -14,6 +14,7 @@ import { DEFAULT_SETTINGS, DshSettingTab, MIN_AUTO_CHECK_HOURS, normalizeUpdateC
 import { installModeFor, migrateBridgeMode, normalizeBridgeInputMode } from './bridge-mode'
 import { DshView, DSH_VIEW_TYPE } from './view'
 import { defaultCandidates, detectDshConfig, isDshRepo, locateDshRepoDir } from './detector'
+import { bundledDshCliAtRoot, bundledDshStartupCommand, locateBundledDshCli } from './desktop-dsh'
 import { checkCliUpdate, checkDshUpdates, checkPluginUpdate, classifyDshTarget, compareVersions, gateByRelease, getCliDshVersion, getLocalDshVersion, pullCliUpdate, pullDshUpdates, type UpdateCheckResult } from './updater'
 import { InstallProgressModal, UpdatingModal } from './install-progress-modal'
 import { DEFAULT_DSH_REPO_URL, installDsh, startupCommandForInstall } from './installer'
@@ -77,6 +78,16 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
     return false
   }
 }
+
+/**
+ * 一键配置的最终结果。取消与真实失败必须分开：旧实现都返回 false，调用方无法判断是否该标红。
+ * reused 表示识别到现有 DSH 桌面版自带 CLI，只应用启动配置，不进入安装器或七步安装清单。
+ */
+export type InstallAttemptResult =
+  | { status: 'installed'; message: string }
+  | { status: 'reused'; message: string }
+  | { status: 'cancelled' }
+  | { status: 'failed'; message: string }
 
 /** Obsidian 风格确认对话框。 */
 class ConfirmModal extends Modal {
@@ -862,6 +873,17 @@ export default class DshHarnessPlugin extends Plugin {
     await this.doRestart()
   }
 
+  /** 定位 Windows DSH 桌面版自带 CLI（优先用户设置里的 installDir）。 */
+  private locateBundledDesktopCli(): string | null {
+    return locateBundledDshCli({ extraRoots: [this.settings.installDir] })
+  }
+
+  /** 桌面版自带 CLI 的启动命令；未命中返回空串。 */
+  private bundledDesktopStartupCommand(): string {
+    const cli = this.locateBundledDesktopCli()
+    return cli === null ? '' : bundledDshStartupCommand(cli, this.settings.profile)
+  }
+
   /** 依据当前设置构造 ServiceManager。 */
   private buildService(): void {
     const basePath =
@@ -886,10 +908,16 @@ export default class DshHarnessPlugin extends Plugin {
     // 设置里的服务地址/协议/TLS 静默失效（典型：一键检测配置写入的 `dsh web --port {port} --no-open`），
     // 表现为 DSH 仍绑 127.0.0.1 明文、插件按 https/局域网 IP 探活 ⇒「拉不起服务」。
     // 注意保持短路：detectStartupCommand 会探 PATH，自定义命令路径上不该白跑。
-    const baseCommand =
-      customCommand !== ''
-        ? customCommand
-        : detectStartupCommand(this.settings.profile) || `pnpm dsh ${repoStartupTail(this.settings.profile)}`
+    let baseCommand: string
+    if (customCommand !== '') {
+      baseCommand = customCommand
+    } else {
+      const pathCli = detectStartupCommand(this.settings.profile)
+      if (pathCli !== '') baseCommand = pathCli
+      // 现有源码仓库优先于桌面版自带 CLI，避免抢占既有 pnpm 工作流。
+      else if (this.resolveRepoDir() !== null) baseCommand = `pnpm dsh ${repoStartupTail(this.settings.profile)}`
+      else baseCommand = this.bundledDesktopStartupCommand() || `pnpm dsh ${repoStartupTail(this.settings.profile)}`
+    }
     const startupCommand = applyEndpointFlags(baseCommand, ep, this.settings.tlsKeyPath)
     // 注意：此处不做 `--no-open` 支持探测——`dsh web --help` 实测约 8 秒，绝不能在同步加载/启动路径执行。
     // DSH 更新后的命令自适应由 onload 的后台探测（probeNoOpenSupportAsync）处理，见 ensureNoOpenAdaptive。
@@ -1086,7 +1114,10 @@ export default class DshHarnessPlugin extends Plugin {
 
   /** 一键检测本机 DSH 并应用启动配置。 */
   async detectAndApplyConfig(): Promise<void> {
-    const result = detectDshConfig({ cwd: this.settings.startupCwd }, { profile: this.settings.profile })
+    const result = detectDshConfig(
+      { cwd: this.settings.startupCwd },
+      { profile: this.settings.profile, bundledDshCli: this.locateBundledDesktopCli() },
+    )
     if (result.found) {
       this.settings.startupCommand = result.startupCommand
       this.settings.startupCwd = result.startupCwd
@@ -2974,12 +3005,12 @@ export default class DshHarnessPlugin extends Plugin {
     onStep?: (step: string, percent?: number) => void,
     cliSpec?: string,
     opts?: { forceCli?: boolean },
-  ): Promise<boolean> {
+  ): Promise<{ ok: boolean; message?: string }> {
     new Notice(t('notice.installing'))
     // 安装/升级前结束所有 DSH 进程（释放 koffi.node 等文件锁；全新安装时为空操作）
     await this.killAllDshProcesses()
     // 已有历史时先备份会话目录（失败即中止）
-    if (!(await this.backupBeforeUpgrade())) return false
+    if (!(await this.backupBeforeUpgrade())) return { ok: false }
     const r = await installDsh(dir, {
       cloneUrl: this.settings.installUrl || DEFAULT_DSH_REPO_URL,
       onStep,
@@ -3005,21 +3036,41 @@ export default class DshHarnessPlugin extends Plugin {
       await this.saveSettings()
       this.reconfigureService()
       new Notice(r.message, 8000)
-      return true
+      return { ok: true, message: r.message }
     }
     new Notice(r.message, 10000)
-    return false
+    return { ok: false, message: r.message }
   }
 
-  /** 一键安装：已检测到 DSH 仓库时跳过路径询问，直接复用并补齐依赖/CLI；否则询问用户意向的安装路径后执行。 */
-  async installWithPathPrompt(onStep?: (step: string, percent?: number) => void): Promise<boolean> {
+  /** 复用 Windows 桌面版自带 CLI：只写启动配置，不下载、不调用安装器、不改桌面版文件。 */
+  private async reuseBundledDesktopCli(cliPath: string): Promise<InstallAttemptResult> {
+    this.settings.startupCommand = bundledDshStartupCommand(cliPath, this.settings.profile)
+    const vault = this.vaultRoot()
+    if (vault !== '') this.settings.startupCwd = vault
+    await this.saveSettings()
+    this.reconfigureService()
+    const message = t('notice.desktopCliReused', { path: cliPath })
+    new Notice(message, 8000)
+    return { status: 'reused', message }
+  }
+
+  /**
+   * 一键配置：已检测到 DSH 仓库时跳过路径询问，直接复用并补齐依赖/CLI；
+   * 未检测到仓库时优先复用 Windows 桌面版自带 CLI；否则询问意向路径后执行安装。
+   */
+  async installWithPathPrompt(onStep?: (step: string, percent?: number) => void): Promise<InstallAttemptResult> {
     const detected = locateDshRepoDir(defaultCandidates(this.settings.startupCwd))
     // 已有 DSH 仓库：无需询问路径，直接复用（installDsh 会补齐缺失依赖与全局 CLI）
     if (detected) {
-      const ok = await this.installAndConfigure(detected, onStep)
-      return ok
+      const installed = await this.installAndConfigure(detected, onStep)
+      return installed.ok
+        ? { status: 'installed', message: installed.message ?? '' }
+        : { status: 'failed', message: installed.message ?? '' }
     }
-    const def = this.settings.installDir || detected || join(homedir(), 'deepseek-harness')
+    // 已有桌面版自带 CLI：直接复用其启动命令，不再进入下载/克隆安装流程。
+    const bundled = this.locateBundledDesktopCli()
+    if (bundled !== null) return this.reuseBundledDesktopCli(bundled)
+    const def = this.settings.installDir || join(homedir(), 'deepseek-harness')
     return new Promise((resolve) => {
       new InstallPathModal(this.app, {
         title: t('modal.installTitle'),
@@ -3028,15 +3079,31 @@ export default class DshHarnessPlugin extends Plugin {
           const d = dir.trim()
           if (!d) {
             new Notice(t('notice.installDirEmpty'), 6000)
-            resolve(false)
+            resolve({ status: 'cancelled' })
             return
           }
           this.settings.installDir = d
-          void this.saveSettings().then(() => {
-            void this.installAndConfigure(d, onStep).then(resolve)
-          })
+          void (async () => {
+            try {
+              await this.saveSettings()
+              // 用户在路径框里填的恰好是桌面版根目录时同样复用，不把它交给克隆安装器。
+              const chosenBundled = bundledDshCliAtRoot(d)
+              if (chosenBundled !== null) {
+                resolve(await this.reuseBundledDesktopCli(chosenBundled))
+                return
+              }
+              const installed = await this.installAndConfigure(d, onStep)
+              resolve(
+                installed.ok
+                  ? { status: 'installed', message: installed.message ?? '' }
+                  : { status: 'failed', message: installed.message ?? '' },
+              )
+            } catch (err) {
+              resolve({ status: 'failed', message: err instanceof Error ? err.message : String(err) })
+            }
+          })()
         },
-        onCancel: () => resolve(false),
+        onCancel: () => resolve({ status: 'cancelled' }),
       }).open()
     })
   }
@@ -3102,10 +3169,10 @@ export default class DshHarnessPlugin extends Plugin {
         undefined,
         { forceCli: true },
       )
-      if (!installed) {
-        modal.fail()
+      if (!installed.ok) {
+        modal.fail(installed.message)
         modal.close()
-        return { ok: false, message: t('cleanup.fail', { err: t('err.failed'), dir: backupDir }) }
+        return { ok: false, message: t('cleanup.fail', { err: installed.message || t('err.failed'), dir: backupDir }) }
       }
       // ⑦ 先恢复全量数据（聊天记录/插件/注册技能/设置），再写桥接——顺序反了的话，
       // 恢复出来的 cordis.patch.yml 会把刚 upsert 的桥接条目覆盖掉（v2.9.8）
@@ -3170,13 +3237,14 @@ export default class DshHarnessPlugin extends Plugin {
     }).open()
   }
 
-  /** DSH 是否已安装（PATH 有 dsh 或检测到仓库目录）。 */
+  /** DSH 是否已安装（PATH 有 dsh、检测到仓库目录或 Windows 桌面版自带 CLI）。 */
   isDshInstalled(): boolean {
     if (detectStartupCommand(this.settings.profile)) {
       return true
     }
     const candidates = defaultCandidates(this.settings.startupCwd, homedir())
-    return locateDshRepoDir(candidates) !== null
+    if (locateDshRepoDir(candidates) !== null) return true
+    return this.locateBundledDesktopCli() !== null
   }
 
   /** DSH 状态摘要（设置页横幅/面板提示用）。 */
@@ -3514,9 +3582,10 @@ export default class DshHarnessPlugin extends Plugin {
   }
 
   async loadSettings(): Promise<void> {
-    const data = (await this.loadData()) as Partial<DshPluginSettings> | undefined
+    // Obsidian 在 data.json 不存在时返回 null（不是 undefined）；先归一为空对象，避免读取迁移标记时抛错。
+    const data = ((await this.loadData()) ?? {}) as Partial<DshPluginSettings>
     // v3.3.4：旧版（无迁移标记）默认开启自动关联；升级后首次加载强制关闭一次，之后尊重用户选择
-    const needsActiveFileDefaultOff = data !== undefined && data.activeFileContextMigratedOff !== true
+    const needsActiveFileDefaultOff = data.activeFileContextMigratedOff !== true
     this.settings = { ...DEFAULT_SETTINGS, ...data }
     // v2.6.0：profile 归一（旧 data.json 无该键 → 默认 web；非法值退回 web）
     this.settings.profile = normalizeProfile(this.settings.profile)

@@ -1,0 +1,3 @@
+
+> dsh-obsidian-plugin@3.3.9 typecheck
+> node node_modules/typescript/bin/tsc --noEmit -p tsconfig.json

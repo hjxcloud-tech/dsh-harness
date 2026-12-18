@@ -155,6 +155,7 @@ export class InstallProgressModal extends Modal {
   fail(reason?: string): void {
     this.finished = true
     this.stopTick()
+    if (this.currentEl !== undefined) this.currentEl.textContent = t('modal.installProgressFailedTitle')
     let marked = false
     for (const { mark, row } of this.rows.values()) {
       if (mark.textContent === '●') {

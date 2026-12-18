@@ -1,0 +1,8 @@
+unit-tests exit=0
+lint exit=0
+typecheck exit=0
+check-review exit=0
+lint-review exit=0
+build exit=0
+smoke exit=0
+ALL_GATES_PASS

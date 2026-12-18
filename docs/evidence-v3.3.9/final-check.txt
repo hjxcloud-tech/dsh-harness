@@ -1,0 +1,34 @@
+--- git status --short ---
+ M .github/workflows/release.yml
+ M manifest.json
+ M package-lock.json
+ M package.json
+ M src/changelog-data.ts
+ M src/detector.ts
+ M src/i18n.ts
+ M src/install-progress-modal.ts
+ M src/installer.ts
+ M src/main.ts
+ M src/service-manager.ts
+ M src/settings.ts
+ M src/view.ts
+ M tests/detector.test.ts
+ M tests/i18n.test.ts
+ M tests/installer.test.ts
+ M tests/service-manager.test.ts
+?? docs/evidence-v3.3.9/
+?? docs/v3.3.9-首次安装与Windows配置修复任务清单.md
+?? docs/v3.3.9-首次安装与Windows配置修复设计文档.md
+?? docs/v3.3.9-首次安装与Windows配置修复验收清单.md
+?? src/desktop-dsh.ts
+?? tests/desktop-dsh.test.ts
+?? tests/install-attempt.test.ts
+?? tests/install-progress-modal.test.ts
+?? tests/settings-load-fresh.test.ts
+git-diff-check-exit=0
+new-docs-trailing-whitespace-count=0
+--- hash recheck ---
+main-hash=DCAAC6D2659FD54A89FC70EF572768D4ECE8EF9EF7D7D5F0232095F161001239
+installed-same=True
+manifest-version=3.3.9
+unsafe-condition-left=False
