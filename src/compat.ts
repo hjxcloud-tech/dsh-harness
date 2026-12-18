@@ -8,10 +8,14 @@
  * 事实来源（逐条核实，勿凭印象改动）：
  * - **下界 `0.1.5-rc.1`**：0.1.5 系已实测适配（隔离认证矩阵 11/11 + 沙盒 UI 6/6 + 真机），
  *   且 0.1.5 起输入框换成 Lexical 受控编辑器、桥接的写入与注入策略都是按它校准的；
- * - **上界 `0.3.0-rc.2`**：0.3.0 把浏览器准入从 connection 实例搬到 webserver 事件（`webserver/authorize` /
- *   `webserver/request`），删除了 `authenticatedUrl` / `requestRejection` / `authorizeIndex`；桥接新增事件级
- *   V3 适配器（entry-url 取 token、两条 prepend 监听器、Host 闸 + `readResource` index 直发），
- *   `connection.requestRejection` 触点由 7/5 降为 0/0，并新增 7 个 0.3.0 接缝（expected 26→32）。
+ * - **上界 `0.3.0-rc.4`**：rc.4 相对 rc.3 的 35 项触点计数全部一致（32 项 same、3 项 absent-both，
+ *   GONE/NEW/moved=0），包集 388 个无增删，扫描文件维持 1484；9 个变更包中 7 个仅版本/commit 串，
+ *   另两个是 `dsh-tool-bash` / `dsh-client-ui-tool` 的 Bash 工具 description 可选兼容调整，不涉插件接缝。
+ *   0.3.0 线的基础变化（rc.2 起）：把浏览器准入从 connection
+ *   实例搬到 webserver 事件（`webserver/authorize` / `webserver/request`），删除了 `authenticatedUrl` /
+ *   `requestRejection` / `authorizeIndex`；桥接新增事件级 V3 适配器（entry-url 取 token、两条 prepend
+ *   监听器、Host 闸 + `readResource` index 直发），`connection.requestRejection` 触点由 7/5 降为 0/0，
+ *   并新增 7 个 0.3.0 接缝（expected 26→32）。
  *   逐版证据见下方「登记依据」；0.2.x 各版仍按「触点指纹同批重抓 + 沙盒套件实跑」登记：
  *   0.2.2 把 index
  *   静态兜底改成 Fetch API 资源后，`authorizeIndex` 收到的 `req.url` 由相对变绝对，桥接路径判定曾因此失效（v2.9.5 修复）；
@@ -34,7 +38,7 @@ import type { SeamScanResult } from './compat-diff'
 /** 已实测适配的 DSH 版本下界（含）。 */
 export const DSH_ADAPTED_MIN = '0.1.5-rc.1'
 /** 已实测适配的 DSH 版本上界（含）——高于它属「插件还没跟上」。 */
-export const DSH_ADAPTED_MAX_TESTED = '0.3.0-rc.2'
+export const DSH_ADAPTED_MAX_TESTED = '0.3.0-rc.4'
 
 /**
  * 已实测的具体版本（信息栏文案与判定共用；新增实测版本时在此登记）。
@@ -189,6 +193,37 @@ export const DSH_ADAPTED_MAX_TESTED = '0.3.0-rc.2'
  *    no-open 10/8→11/9、`dsh web:` 3/1→2/1、dsh.client 77/41→87/41、setDraft 49/10→57/12；新增 7 行：
  *    webserver/authorize 8/5、webserver/request 11/9、webserver/entry-url 7/5、webserver/upgrade 8/5、
  *    readResource 8/7、browserPeer 6/4、getOrigin 52/14；`COMPAT_BASELINE_FILES` 1306→1482。
+ *  · `0.3.0-rc.3`：2026-12-17 **隔离安装 + 行为套件复验**（npm `latest/next=0.3.0-rc.3`，GitHub
+ *    `dsh-v0.3.0-rc.3` 为预发布，2026-12-16T08:22:41Z；隔离安装到 `%TEMP%\dsh-030rc3-tree`，全局 CLI
+ *    仍为 0.3.0-rc.2，未触碰运行中的 web@3080）：
+ *    ① 发布说明为默认启用 CUA 插件、CUA 投屏虚拟指针与聊天模式带入多余工具等修复；engines.node 与 rc.2
+ *       相同（`^24.22.3 || >=26.13.1`），npm `_nodeVersion=24.22.3`。
+ *    ② `dsh-compat-diff <rc.2 全局根> <rc.3 隔离根> --json`：35 项中 32 same、3 absent-both，
+ *       GONE=0 / NEW=0 / moved=0；包集 388 个无增删；扫描文件 1482→1484，新增
+ *       `dsh-cua-animations/lib/client.js`、`dsh-user-questions/lib/types/question-deadline.js`；19 个变更包
+ *       逐文件词级核对，仅 CUA/叠层/问题超时/工具白名单/工作目录说明与版本串，不涉及插件接缝。
+ *    ③ 隔离行为套件（Node 26.15.0）：`verify-embed` **11/11 failures=0**；`verify-profile --bin <rc.3>`
+ *       **34/34**（S3.8 同步、S4.7 外证 web@3080 pid 20448 存活）；`verify-source-kind-admission --root <rc.3>`
+ *       **5/5**；`verify-package-mode` **10/10**；`verify-setdraft-e2e --bin <rc.3>` **17/17**
+ *       （`note=setdraft/sd=true/had=false`）；`verify-at-source-e2e --bin <rc.3>` **25/25**（含 H6–H8
+ *       `@` 空格与含空格文档名）；`verify-session-repair` 同版本 v4 分支 **PASS**（broken→fixed→ok＋1 备份；
+ *       规模 1/1）。证据见 `docs/evidence-v3.3.6/`。
+ *    ④ `COMPAT_BASELINE_FILES` 1482→1484，触点表计数不变；`DSH_NODE_TABLE_VERIFIED_THROUGH` 同步升至 rc.3。
+ *  · `0.3.0-rc.4`：2026-12-18 **隔离安装 + 行为套件复验**（npm `next=0.3.0-rc.4`、`latest` 仍为 rc.3；
+ *    GitHub `dsh-v0.3.0-rc.4` 为预发布，published 2026-12-17T11:51:53Z；隔离安装到 `%TEMP%\dsh-030rc4-tree`，
+ *    全局 CLI 仍为 0.3.0-rc.2，未触碰运行中的 web@3080）：
+ *    ① 发布说明为 Bash 工具 description 可省略的兼容优化；engines.node 与 rc.3 相同
+ *       （`^24.22.3 || >=26.13.1`），npm `_nodeVersion=24.22.3`。
+ *    ② `dsh-compat-diff <rc.3 隔离根> <rc.4 隔离根> --json`：35 项中 32 same、3 absent-both，
+ *       GONE=0 / NEW=0 / moved=0；包集 388 个无增删；扫描文件 1484→1484、无新增/删除；9 个变更包中 7 个仅
+ *       版本/commit 串，另 2 个为 `dsh-tool-bash/lib/index.js` 与 `dsh-client-ui-tool/lib/client.js` 的
+ *       Bash 工具 description 可选兼容调整，不涉及插件接缝。
+ *    ③ 隔离行为套件（Node 26.15.0）：`verify-embed` **11/11 failures=0**；`verify-profile --bin <rc.4>`
+ *       **34/34**（S3.8/S4.7 同步）；`verify-source-kind-admission --root <rc.4>` **5/5**；
+ *       `verify-package-mode` **13/13**；`verify-setdraft-e2e --bin <rc.4>` **17/17**；
+ *       `verify-at-source-e2e --bin <rc.4>` **25/25**（含 H6–H8）；`verify-session-repair` 同版本 v4 分支
+ *       **PASS**。证据见 `docs/evidence-v3.3.7/`。
+ *    ④ `COMPAT_BASELINE_FILES` 保持 1484，触点表计数不变；`DSH_NODE_TABLE_VERIFIED_THROUGH` 同步升至 rc.4。
  */
 export const DSH_TESTED_VERSIONS: readonly string[] = [
   '0.1.5-rc.1',
@@ -204,6 +239,8 @@ export const DSH_TESTED_VERSIONS: readonly string[] = [
   '0.2.2-rc.3',
   '0.2.2-rc.5',
   '0.3.0-rc.2',
+  '0.3.0-rc.3',
+  '0.3.0-rc.4',
 ]
 /**
  * 适配等级。

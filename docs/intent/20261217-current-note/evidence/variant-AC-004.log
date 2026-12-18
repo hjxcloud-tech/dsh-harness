@@ -1,0 +1,43 @@
+# variant AC-004 for M-004
+# mutation: 让 bridgeActiveNoteText 中 autoAssoc=false 的空上下文守卫恒不生效（关闭后仍常驻注入）。
+# command (cwd = isolated copy): node node_modules/vitest/vitest.mjs run tests/intent-current-note.test.ts -t AC-004 --testTimeout 30000 --pool=threads --reporter=verbose
+# exit_code: 1
+
+
+ RUN  v2.1.9 C:/Users/Lenovo/AppData/Local/Temp/dsh-intent-variants-Hj2D6y/AC-004
+
+stdout | tests/intent-current-note.test.ts > intent 20261217-current-note (baseline v1 / design v1) > AC-004 关闭自动关联后仅显式触发按需注入且同消息去重
+[dsh-obsidian-bridge] apply called
+[dsh-obsidian-bridge] active-note context registered (session-scoped)
+
+ × tests/intent-current-note.test.ts > intent 20261217-current-note (baseline v1 / design v1) > AC-004 关闭自动关联后仅显式触发按需注入且同消息去重
+   → expected '[Obsidian 当前笔记] C:\Users\Lenovo\AppDa…' to be '' // Object.is equality
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 7 skipped (8)
+   Start at  11:28:09
+   Duration  4.38s (transform 3.01s, setup 46ms, collect 3.27s, tests 187ms, environment 0ms, prepare 413ms)
+
+
+--- STDERR ---
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/intent-current-note.test.ts > intent 20261217-current-note (baseline v1 / design v1) > AC-004 关闭自动关联后仅显式触发按需注入且同消息去重
+AssertionError: expected '[Obsidian 当前笔记] C:\Users\Lenovo\AppDa…' to be '' // Object.is equality
+
+- Expected
++ Received
+
++ [Obsidian 当前笔记] C:\Users\Lenovo\AppData\Local\Temp\dsh-intent-vault-ZMK2rT\当前笔记.md（用户说「当前笔记/当前文件/这篇/文章」或 @当前笔记/@当前文件 时指此文件）
+
+ ❯ tests/intent-current-note.test.ts:324:57
+    322|       const ctx = t.contexts.find((c) => c.name === 'obsidian:active-n…
+    323|       // autoAssoc=false: no standing context even for the connected s…
+    324|       expect(ctx.text({ session: { id: 'S-demand' } })).toBe('')
+       |                                                         ^
+    325| 
+    326|       const session = { id: 'S-demand', surface: { nodes: [] } }
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+

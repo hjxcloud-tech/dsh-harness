@@ -2,12 +2,11 @@ import { App, Notice, PluginSettingTab, Setting, setIcon } from 'obsidian'
 import { defaultCandidates, locateDshRepoDir } from './detector'
 import { seamLineFor } from './compat-diff'
 import { DEFAULT_DSH_REPO_URL } from './installer'
-import { writeBridgeFiles } from './bridge'
 import { BridgeInfoModal } from './bridge-info-modal'
 import { InstallProgressModal } from './install-progress-modal'
 import { MobileAccessHelpModal, MobileAccessIntroModal, MobileAccessResetModal } from './mobile-access-modal'
 import { applyLocale, t, type LanguageSetting } from './i18n'
-import { installModeFor, type BridgeInputMode, normalizeBridgeInputMode, type BridgeToObsidianMode } from './bridge-mode'
+import { type BridgeInputMode, type BridgeToObsidianMode } from './bridge-mode'
 import { isReservedProfile, normalizeProfile, nonWebProfileInCommand, VALID_PROFILE_RE } from './profile'
 import { DEFAULT_SERVICE_HOST, endpointFromSettings, endpointLabel, hasTlsFlagsInCommand, hostFlagInCommand, httpsSwitchNeedsPair, isLoopbackHost, normalizeServiceHost, tlsErrorKind, type ServiceScheme } from './service-endpoint'
 import { DEFAULT_UPDATE_CHANNEL, normalizeUpdateChannel, type UpdateChannel } from './updater'
@@ -94,7 +93,7 @@ export interface DshPluginSettings {
    * （Lexical 模型层写入，**不需要输入框焦点** ⇒ 框选后隐式行立即出现、且不抢用户键盘焦点）；
    * `dom`＝只用 v2.5.3 的 DOM 定向替换（写入必须临时持有焦点）。
    * auto 会把桥接以**裸包名（package 模式）**安装——这是装载器认得 `client.js` 的唯一形态；
-   * 链接建不出来或官方接口不可达时，宿主与页面脚本都静默退回 DOM 路径，两种模式行为一致。
+   * v3.3.6 严格语义：链接对账失败时安装返回结构化 failed（不改补丁、不静默降级）；官方接口不可达时页面行为退回 DOM 路径。
    */
   bridgeInputMode: BridgeInputMode
   /** 面板底部垫高（px）：Obsidian 状态栏可能遮挡面板底部内容，垫高避免遮挡。 */
@@ -628,34 +627,58 @@ export class DshSettingTab extends PluginSettingTab {
     if (bridgeEnabled) {
       bridgeStatus.addButton((b) =>
         b.setButtonText(t('settings.bridge.rewrite.btn')).onClick(() => {
-          const r = writeBridgeFiles(
-            this.plugin.dshHomeDir(),
-            this.plugin.manifest.version,
-            this.plugin.settings.profile,
-            installModeFor(normalizeBridgeInputMode(this.plugin.settings.bridgeInputMode)),
-          )
-          if (r.error) {
-            new Notice(t('settings.bridge.rewrite.fail', { err: r.error }), 8000)
+          const r = this.plugin.rewriteBridgeFilesNow()
+          if (r.status === 'failed') {
+            new Notice(t('settings.bridge.rewrite.fail', { err: this.plugin.describeBridgeInstallFailure(r) }), 8000)
+            refreshBridgeStatus()
             return
           }
-          new Notice(r.changed ? t('settings.bridge.rewrite.updated') : t('settings.bridge.rewrite.ready'), 6000)
+          new Notice(
+            r.changed || r.pluginRewritten || r.healed === true
+              ? t('settings.bridge.rewrite.updated')
+              : t('settings.bridge.rewrite.ready'),
+            6000,
+          )
           refreshBridgeStatus()
         }),
       )
     }
+    const repairLinkSetting = new Setting(bridgeSwitchCard)
+      .setName(t('settings.bridge.link.repair.title'))
+      .setDesc(t('settings.bridge.link.repair.desc'))
+      .setClass('dsh-bridge-status-row')
+      .addButton((b) =>
+        b.setButtonText(t('settings.bridge.link.repair.btn')).onClick(() => {
+          this.plugin.requestBridgeLinkRepair()
+        }),
+      )
+    const modeLabel = (mode: string): string =>
+      mode === 'package'
+        ? t('settings.bridge.mode.package')
+        : mode === 'path'
+          ? t('settings.bridge.mode.path')
+          : t('settings.bridge.mode.none')
     const refreshBridgeStatus = (): void => {
       const s = this.plugin.getBridgeStatus()
-      if (!s.enabled) {
-        bridgeStatus.descEl.textContent = t('settings.bridge.status.disabled')
-        return
-      }
+      const base = !s.enabled
+        ? t('settings.bridge.status.disabled')
+        : s.installed
+          ? s.ready
+            ? t('settings.bridge.status.installedReady')
+            : t('settings.bridge.status.installedNotReady')
+          : t('settings.bridge.status.notInstalled')
       // 多行状态描述（\n 换行 + 编号功能列表）
       bridgeStatus.descEl.addClass('dsh-bridge-status')
-      bridgeStatus.descEl.textContent = s.installed
-        ? s.ready
-          ? t('settings.bridge.status.installedReady')
-          : t('settings.bridge.status.installedNotReady')
-        : t('settings.bridge.status.notInstalled')
+      const lines = [
+        base,
+        t('settings.bridge.status.modeLine', {
+          requested: modeLabel(s.requestedMode),
+          actual: modeLabel(s.actualMode),
+        }),
+      ]
+      if (s.healthText !== '') lines.push(s.healthText)
+      bridgeStatus.descEl.textContent = lines.join('\n')
+      repairLinkSetting.settingEl.style.display = s.needsRepair && s.requestedMode === 'package' ? '' : 'none'
     }
     refreshBridgeStatus()
     // 主动探测一次桥接是否已加载（关闭时不探测：旧页面残余脚本不应影响状态）

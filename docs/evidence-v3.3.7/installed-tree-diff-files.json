@@ -1,0 +1,94 @@
+{
+  "changed": [
+    {
+      "name": "@deepseek-ai/dsh-client-modules",
+      "versionA": "0.3.0-rc.3",
+      "versionB": "0.3.0-rc.4",
+      "dirA": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-030rc3-tree\\node_modules\\@deepseek-ai\\dsh-client-modules",
+      "dirB": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-030rc4-tree\\node_modules\\@deepseek-ai\\dsh-client-modules",
+      "files": [
+        "lib/index.js"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-connectors",
+      "versionA": "0.3.0-rc.3",
+      "versionB": "0.3.0-rc.4",
+      "dirA": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-030rc3-tree\\node_modules\\@deepseek-ai\\dsh-client-ui-connectors",
+      "dirB": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-030rc4-tree\\node_modules\\@deepseek-ai\\dsh-client-ui-connectors",
+      "files": [
+        "lib/client.js"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings-account",
+      "versionA": "0.3.0-rc.3",
+      "versionB": "0.3.0-rc.4",
+      "dirA": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-030rc3-tree\\node_modules\\@deepseek-ai\\dsh-client-ui-settings-account",
+      "dirB": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-030rc4-tree\\node_modules\\@deepseek-ai\\dsh-client-ui-settings-account",
+      "files": [
+        "lib/client.js"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings-general",
+      "versionA": "0.3.0-rc.3",
+      "versionB": "0.3.0-rc.4",
+      "dirA": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-030rc3-tree\\node_modules\\@deepseek-ai\\dsh-client-ui-settings-general",
+      "dirB": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-030rc4-tree\\node_modules\\@deepseek-ai\\dsh-client-ui-settings-general",
+      "files": [
+        "lib/client.js"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-sidebar",
+      "versionA": "0.3.0-rc.3",
+      "versionB": "0.3.0-rc.4",
+      "dirA": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-030rc3-tree\\node_modules\\@deepseek-ai\\dsh-client-ui-sidebar",
+      "dirB": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-030rc4-tree\\node_modules\\@deepseek-ai\\dsh-client-ui-sidebar",
+      "files": [
+        "lib/client.js"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-tool",
+      "versionA": "0.3.0-rc.3",
+      "versionB": "0.3.0-rc.4",
+      "dirA": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-030rc3-tree\\node_modules\\@deepseek-ai\\dsh-client-ui-tool",
+      "dirB": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-030rc4-tree\\node_modules\\@deepseek-ai\\dsh-client-ui-tool",
+      "files": [
+        "lib/client.js"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-exec-host",
+      "versionA": "0.3.0-rc.3",
+      "versionB": "0.3.0-rc.4",
+      "dirA": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-030rc3-tree\\node_modules\\@deepseek-ai\\dsh-exec-host",
+      "dirB": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-030rc4-tree\\node_modules\\@deepseek-ai\\dsh-exec-host",
+      "files": [
+        "lib/daemon.js"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-timeline",
+      "versionA": "0.3.0-rc.3",
+      "versionB": "0.3.0-rc.4",
+      "dirA": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-030rc3-tree\\node_modules\\@deepseek-ai\\dsh-timeline",
+      "dirB": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-030rc4-tree\\node_modules\\@deepseek-ai\\dsh-timeline",
+      "files": [
+        "lib/client.js"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-bash",
+      "versionA": "0.3.0-rc.3",
+      "versionB": "0.3.0-rc.4",
+      "dirA": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-030rc3-tree\\node_modules\\@deepseek-ai\\dsh-tool-bash",
+      "dirB": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-030rc4-tree\\node_modules\\@deepseek-ai\\dsh-tool-bash",
+      "files": [
+        "lib/index.js"
+      ]
+    }
+  ]
+}

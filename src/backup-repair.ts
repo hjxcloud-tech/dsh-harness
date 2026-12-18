@@ -1340,7 +1340,8 @@ export async function repairDshConfig(opts: ConfigRepairOptions): Promise<Config
       const packageJsonPath = join(profileDir, 'package.json')
       const packageBefore = existsSync(packageJsonPath) ? readFileSync(packageJsonPath, 'utf8') : ''
       const bridgeResult = writeBridgeFiles(home, opts.bridgeVersion ?? BRIDGE_PACKAGE_FALLBACK_VERSION, profile, installAs)
-      if (bridgeResult.error !== undefined) {
+      if (bridgeResult.status === 'failed') {
+        const bridgeFailure = bridgeResult.detail ?? bridgeResult.code ?? 'unknown'
         const bridgeItem: ConfigRepairItem = {
           id: 'bridge',
           path: bridgeModule,
@@ -1348,12 +1349,12 @@ export async function repairDshConfig(opts: ConfigRepairOptions): Promise<Config
           status: 'refused',
           code: 'bridge-repair-failed',
           actions: [],
-          detail: `桥接条目/桥接包修复失败：${bridgeResult.error}`,
+          detail: `桥接条目/桥接包修复失败：${bridgeFailure}`,
         }
         if (!existsSync(patchPath) || before === '') {
           patchItem.status = 'refused'
           patchItem.code = 'patch-create-refused'
-          patchItem.detail = `创建补丁 / 写入桥接条目失败：${bridgeResult.error}`
+          patchItem.detail = `创建补丁 / 写入桥接条目失败：${bridgeFailure}`
         } else if (restored) {
           patchItem.status = 'restored'
           patchItem.code = 'patch-restored-from-backup'
@@ -1362,7 +1363,7 @@ export async function repairDshConfig(opts: ConfigRepairOptions): Promise<Config
         } else {
           patchItem.status = 'refused'
           patchItem.code = 'patch-bridge-repair-failed'
-          patchItem.detail = `桥接条目修复失败：${bridgeResult.error}；原文件未改动`
+          patchItem.detail = `桥接条目修复失败：${bridgeFailure}；原文件未改动`
         }
         return { patchItem, bridgeItem }
       }

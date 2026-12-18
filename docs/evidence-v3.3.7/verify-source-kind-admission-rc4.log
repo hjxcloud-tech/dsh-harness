@@ -1,0 +1,41 @@
+{
+  "skipped": false,
+  "exitCode": 0,
+  "emittedKind": "plugin:dsh-obsidian-bridge",
+  "pluginName": "dsh-obsidian-bridge",
+  "packagePath": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-030rc4-tree\\node_modules\\@deepseek-ai\\dsh-session-format-v3-to-v4\\lib\\index.js",
+  "packageVersion": "0.3.0-rc.4",
+  "installRoot": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-030rc4-tree\\node_modules",
+  "checks": [
+    {
+      "id": "A",
+      "desc": "新形态被准入（user/message）  kind=plugin:dsh-obsidian-bridge",
+      "ok": true,
+      "detail": "admitted"
+    },
+    {
+      "id": "B",
+      "desc": "新形态被准入（agent/inbox/spliced.inserted）",
+      "ok": true,
+      "detail": "admitted"
+    },
+    {
+      "id": "C",
+      "desc": "旧形态 kind:\"plugin\" 被硬拒（user/message）",
+      "ok": true,
+      "detail": "format v4 message requires a producer-owned source kind"
+    },
+    {
+      "id": "D",
+      "desc": "旧形态 kind:\"plugin\" 被硬拒（agent/inbox/spliced.inserted）",
+      "ok": true,
+      "detail": "format v4 message requires a producer-owned source kind"
+    },
+    {
+      "id": "E",
+      "desc": "形态契约 kind === \"plugin:dsh-obsidian-bridge\"（与 v4 迁移兜底同形）",
+      "ok": true,
+      "detail": "实际 plugin:dsh-obsidian-bridge"
+    }
+  ]
+}

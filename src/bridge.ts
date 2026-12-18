@@ -1,11 +1,13 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- Node builtin APIs (fs/os/process) are fully typed by the local tsconfig; the review scanner runs without Node type declarations and flags them as any. */
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { t } from './i18n'
 import { bridgeActiveNoteSource } from './bridge-active-note'
+import { reconcileBridgeLink, type BridgeLinkReason, type BridgeLinkStage } from './bridge-link'
 import { bridgeStateDir } from './bridge-state-dir'
+import { vaultMentionSearchRuntimeSource } from './vault-mention-search'
 
 /**
  * DSH 前端桥接（zero 源码改动）：利用 DSH 官方的用户扩展缝——
@@ -19,6 +21,8 @@ import { bridgeStateDir } from './bridge-state-dir'
 export const BRIDGE_ENTRY_ID = 'dsh-obsidian-bridge'
 /** 客户端半产物文件名（v2.7.0 / A3）。装载器按 package.json 的 `exports["./client"]` 找它。 */
 export const BRIDGE_CLIENT_FILENAME = 'client.js'
+/** 桥接包声明名（DSH 插件清单与会话审计都会读到它）。 */
+export const BRIDGE_PACKAGE_NAME = 'dsh-obsidian-bridge'
 
 /**
  * 旧布局桥接文件名（直接躺在 profile 根目录；v2.4.0 起仅作迁移识别用）。
@@ -32,9 +36,6 @@ export const BRIDGE_PACKAGE_DIRNAME = 'dsh-obsidian-bridge'
 
 /** 桥接包内模块文件名。 */
 export const BRIDGE_MODULE_FILENAME = 'index.mjs'
-
-/** 桥接包清单声明名（DSH 插件清单与会话审计都会读到它）。 */
-export const BRIDGE_PACKAGE_NAME = 'dsh-obsidian-bridge'
 
 /** 包清单版本兜底（main.ts 传真实插件版本；任何情况下都必须非空）。 */
 export const BRIDGE_PACKAGE_FALLBACK_VERSION = '0.0.0'
@@ -166,42 +167,6 @@ export function bridgePackageLinkPath(profileDir: string): string {
 }
 
 /**
- * 建立/复用 `profile/node_modules/<包名>` → 包目录的链接（Windows 用 junction，无需开发者模式/管理员）。
- * 已存在且指向本包 → 直接成功；是别的实体（用户自己装的包等）→ **不动它**，返回 false 让调用方退回路径模式。
- * @returns 链接是否可用
- */
-export function ensurePackageLink(pkgDir: string, linkPath: string): boolean {
-  try {
-    if (existsSync(linkPath)) {
-      try {
-        if (lstatSync(linkPath).isSymbolicLink() || lstatSync(linkPath).isDirectory()) {
-          const real = realpathSync(linkPath)
-          if (normalizeCase(real) === normalizeCase(pkgDir)) return true
-          // 指向别处：删掉我们以前建的链接再重建；不是我们建的（普通目录且有内容）则不冒险
-          const statSize = lstatSync(linkPath)
-          if (!statSize.isSymbolicLink()) return false
-          rmSync(linkPath, { recursive: true, force: true })
-        } else {
-          return false
-        }
-      } catch {
-        return false
-      }
-    }
-    mkdirSync(join(linkPath, '..'), { recursive: true })
-    symlinkSync(pkgDir, linkPath, process.platform === 'win32' ? 'junction' : 'dir')
-    return true
-  } catch {
-    return false
-  }
-}
-
-/** Windows 路径大小写不敏感比较用。 */
-function normalizeCase(p: string): string {
-  return process.platform === 'win32' ? p.toLowerCase() : p
-}
-
-/**
  * 客户端半源码（v2.7.0 / A3）。产物形状逐字对齐上游最小样板
  * `@deepseek-ai/dsh-client-resources/lib/client.js`：`window.__ModuleLoader__.load({ id: <包名>, factory })`，
  * `factory` 必须导出 `apply` / `inject`。
@@ -251,8 +216,12 @@ export function bridgeClientSource(): string {
     "\t\t\t} catch (_) {}",
     "\t\t}",
     "\t\tfunction Entry(props) {",
+    "\t\t\tvar snapshot = null;",
+    "\t\t\ttry { if (props && typeof props.useInput === 'function') snapshot = props.useInput(vaultInputIdentity) } catch (_) {}",
     "\t\t\ttry {",
     "\t\t\t\tconst actions = props && props.inputActions;",
+    "\t\t\t\tif (snapshot) __vaultInputSnapshot = snapshot;",
+    "\t\t\t\tif (actions) __vaultInputActions = actions;",
     "\t\t\t\tif (!actions) return null;",
     "\t\t\t\tconst ok = typeof actions.setDraft === 'function';",
     "\t\t\t\tif (ok) {",
@@ -267,6 +236,7 @@ export function bridgeClientSource(): string {
     "\t\tfunction apply(ctx) {",
     "\t\t\treport({ loaded: true, hasSlots: !!(ctx && ctx.slots) });",
     "\t\t\ttry { initVaultBridge() } catch (_) {}",
+    "\t\t\ttry { installVaultSpaceTrigger() } catch (_) {}",
     "\t\t\ttry { registerObsidianSource(ctx) } catch (e) { report({ sourceError: String((e && e.message) || e) }) }",
     "\t\t\ttry {",
     "\t\t\t\tif (!ctx || !ctx.slots || typeof ctx.slots.inject !== 'function') { report({ detail: 'no-slots-api' }); return; }",
@@ -288,18 +258,24 @@ export function bridgeClientSource(): string {
 }
 
 /**
- * 客户端半的「Obsidian 原生 @ 候选源」增量（v3.2.0）：
+ * 客户端半的「Obsidian 原生 @ 候选源」增量（v3.2.0；v3.3.5 加标题推荐与空格兼容）：
  * - 接收父页 postMessage `dsh-vault-state`（路径/标题/打开列表/全库目录，无正文），
  *   挂载时向父页发 `dsh-vault-request` 拉一次；
  * - 用 `ctx.inject(['inputTriggers'])` 注册 `@` 源（name=obsidian，菜单最前）；
- * - 空查询列当前笔记 + 已打开笔记；输入关键词搜索全库文本笔记（≤40 条）；
+ * - 空查询列当前笔记 + 已打开笔记；输入关键词按标题相关度搜索全库文本笔记（≤40 条）；
+ * - `@` 后按空格时，在菜单打开的前提下把独立裸 token 转为 DSH 原生 `@"` 引号 token，
+ *   让 `@ 文档名` 与含空格的文档名继续接受推荐；不改 DSH 源码或输入框实现；
  * - 选中返回原生文件 mention（`@"绝对路径"`），发送后由官方 fileReferenceRule 渲染/按需 read；
- * - 不依赖 React；inputTriggers 缺失时只记遥测，不影响既有 setDraft/slots 路径。
+ * - 复用既有 React 输入区插槽的 useInput/inputActions；inputTriggers 缺失时只记遥测，不影响既有 setDraft/slots 路径。
  */
 function bridgeClientVaultLines(): string[] {
   return [
     '\t\tvar __vaultCtx = null;',
     '\t\tvar __vaultListeners = false;',
+    '\t\tvar __vaultSpaceKeyBound = false;',
+    '\t\tvar __vaultInputSnapshot = null;',
+    '\t\tvar __vaultInputActions = null;',
+    '\t\tfunction vaultInputIdentity(snapshot) { return snapshot }',
     '\t\tfunction setVaultState(state) {',
     '\t\t\ttry {',
     '\t\t\t\tif (!state || typeof state !== "object") return;',
@@ -328,19 +304,49 @@ function bridgeClientVaultLines(): string[] {
     '\t\t\trequestVaultState();',
     '\t\t\tsetTimeout(requestVaultState, 1200);',
     '\t\t}',
-    '\t\tfunction formatVaultMentionClient(p) {',
-    '\t\t\tvar s = String(p == null ? "" : p).trim();',
-    '\t\t\tif (!s || /["\\r\\n\\t]/.test(s)) return "";',
-    '\t\t\treturn \'@"\' + s + \'"\';',
-    '\t\t}',
+    ...vaultMentionSearchRuntimeSource().split('\n').map((line) => `\t\t${line}`),
     '\t\tfunction basenameOf(p) {',
     '\t\t\tvar a = String(p || "").split(/[\\\\/]/).filter(Boolean);',
     '\t\t\treturn a.length ? a[a.length - 1] : "";',
     '\t\t}',
-    '\t\tfunction normalizeVaultQuery(req) {',
-    '\t\t\tvar q = String((req && req.query) || "").trim().toLowerCase();',
-    '\t\t\tq = q.replace(/^@+/, "").replace(/^"+/, "");',
-    '\t\t\treturn q;',
+    '\t\tfunction installVaultSpaceTrigger() {',
+    '\t\t\tif (__vaultSpaceKeyBound) return;',
+    '\t\t\t__vaultSpaceKeyBound = true;',
+    '\t\t\ttry {',
+    '\t\t\t\tdocument.addEventListener("keydown", function (ev) {',
+    '\t\t\t\t\tif (!ev || ev.defaultPrevented || ev.isComposing || ev.keyCode === 229) return;',
+    '\t\t\t\t\tif (ev.ctrlKey || ev.metaKey || ev.altKey) return;',
+    '\t\t\t\t\tif (ev.key !== " " && ev.key !== "Spacebar" && ev.code !== "Space") return;',
+    '\t\t\t\t\tvar active = document.activeElement;',
+    '\t\t\t\t\tif (!active || !active.closest || !active.closest("[data-composer-input]")) return;',
+    '\t\t\t\t\ttry { if (!document.querySelector("[data-trigger-menu]")) return } catch (_) { return }',
+    '\t\t\t\t\tvar st = vaultState();',
+    '\t\t\t\t\tif (!st || !st.enabled || !st.vaultRoot) return;',
+    '\t\t\t\t\tvar snap = __vaultInputSnapshot;',
+    '\t\t\t\t\tvar actions = __vaultInputActions;',
+    '\t\t\t\t\tif (!snap || !actions || typeof actions.captureInsertion !== "function" || typeof actions.insertText !== "function") return;',
+    '\t\t\t\t\tvar occ = snap.occurrences;',
+    '\t\t\t\t\tif (occ && occ.length) return;',
+    '\t\t\t\t\tvar draft = String(snap.draft || "");',
+    '\t\t\t\t\tvar span = actions.captureInsertion();',
+    '\t\t\t\t\tif (!span || span.start !== span.end) return;',
+    '\t\t\t\t\tvar caret = span.start;',
+    '\t\t\t\t\tif (caret < 0 || caret > draft.length) return;',
+    '\t\t\t\t\tvar before = draft.slice(0, caret);',
+    '\t\t\t\t\tvar m = /(?:^|\\s)@([^\\s@]*)$/.exec(before);',
+    '\t\t\t\t\tif (!m) return;',
+    '\t\t\t\t\tvar tokenTail = m[1] || "";',
+    '\t\t\t\t\tif (tokenTail.charAt(0) === \'"\') return;',
+    '\t\t\t\t\tif (tokenTail === "") {',
+    '\t\t\t\t\t\tif (actions.insertText(\'"\', span)) { ev.preventDefault(); ev.stopPropagation(); }',
+    '\t\t\t\t\t\treturn;',
+    '\t\t\t\t\t}',
+    '\t\t\t\t\tif (caret !== draft.length || typeof actions.setDraft !== "function") return;',
+    '\t\t\t\t\tvar at = caret - tokenTail.length - 1;',
+    '\t\t\t\t\tvar next = draft.slice(0, at) + \'@"\' + tokenTail + draft.slice(caret);',
+    '\t\t\t\t\ttry { actions.setDraft(next); ev.preventDefault(); ev.stopPropagation(); } catch (_) {}',
+    '\t\t\t\t}, true);',
+    '\t\t\t} catch (_) {}',
     '\t\t}',
     '\t\tfunction createObsidianSource() {',
     '\t\t\treturn {',
@@ -351,40 +357,9 @@ function bridgeClientVaultLines(): string[] {
     '\t\t\t\tcandidates: async function (_session, req) {',
     '\t\t\t\t\tvar st = vaultState();',
     '\t\t\t\t\tif (!st || !st.enabled || !st.vaultRoot) { if (!st) requestVaultState(); return []; }',
-    '\t\t\t\t\tvar q = normalizeVaultQuery(req);',
     '\t\t\t\t\tvar zh = false;',
     '\t\t\t\t\ttry { zh = /^zh/i.test(String((document.documentElement && document.documentElement.lang) || navigator.language || "")) } catch (_) {}',
-    '\t\t\t\t\tvar activeTag = zh ? "推荐 · 当前笔记" : "Recommended · Current note";',
-    '\t\t\t\t\tvar openTag = zh ? "已打开" : "Open";',
-    '\t\t\t\t\tvar seen = {};',
-    '\t\t\t\t\tvar items = [];',
-    '\t\t\t\t\tfunction add(note, kind) {',
-    '\t\t\t\t\t\tif (!note || !note.path || seen[note.path]) return;',
-    '\t\t\t\t\t\tvar title = note.title || basenameOf(note.path);',
-    '\t\t\t\t\t\tvar mention = formatVaultMentionClient(note.path);',
-    '\t\t\t\t\t\tif (!mention) return;',
-    '\t\t\t\t\t\tvar rel = String(note.relPath || note.path || "").replace(/\\\\/g, "/");',
-    '\t\t\t\t\t\tif (q) { var hay = (title + " " + rel + " " + note.path).toLowerCase(); if (hay.indexOf(q) < 0) return; }',
-    '\t\t\t\t\t\tseen[note.path] = 1;',
-    '\t\t\t\t\t\tvar parent = rel.indexOf("/") >= 0 ? rel.slice(0, rel.lastIndexOf("/")) : "";',
-    '\t\t\t\t\t\tvar tag = kind === "active" ? activeTag : kind === "open" ? openTag : "";',
-    '\t\t\t\t\t\tvar desc = tag ? (parent ? tag + " · " + parent : tag) : parent;',
-    '\t\t\t\t\t\tvar score = kind === "active" ? 0 : kind === "open" ? 1 : (q && title.toLowerCase().indexOf(q) === 0 ? 2 : 3);',
-    '\t\t\t\t\t\titems.push({ score: score, item: { name: title, label: title, description: desc, icon: "file", section: "Obsidian", value: JSON.stringify({ path: note.path, title: title, mention: mention }) } });',
-    '\t\t\t\t\t}',
-    '\t\t\t\t\tvar open = Array.isArray(st.open) ? st.open : [];',
-    '\t\t\t\t\tvar notes = Array.isArray(st.notes) ? st.notes : [];',
-    '\t\t\t\t\tif (st.active) add(st.active, "active");',
-    '\t\t\t\t\tif (!q) {',
-    '\t\t\t\t\t\tfor (var i = 0; i < open.length; i++) add(open[i], "open");',
-    '\t\t\t\t\t} else {',
-    '\t\t\t\t\t\tfor (var j = 0; j < open.length; j++) add(open[j], "open");',
-    '\t\t\t\t\t\tfor (var k = 0; k < notes.length; k++) add(notes[k], "note");',
-    '\t\t\t\t\t}',
-    '\t\t\t\t\titems.sort(function (a, b) { return a.score - b.score });',
-    '\t\t\t\t\tvar out = [];',
-    '\t\t\t\t\tfor (var n = 0; n < items.length && out.length < 40; n++) out.push(items[n].item);',
-    '\t\t\t\t\treturn out;',
+    '\t\t\t\t\treturn searchVaultMentionNotes(st, req && req.query, zh);',
     '\t\t\t\t},',
     '\t\t\t\tonPick: function (pick) {',
     '\t\t\t\t\tvar v = {};',
@@ -1704,21 +1679,50 @@ export function bridgeEditInjectSource(): string {
   ].join('\n')
 }
 
-/** 安装结果。 */
 /** 桥接条目形态（v2.7.0 / A3）：路径模式（现状默认）或裸包名模式（客户端半所需）。 */
 export type BridgeInstallMode = 'path' | 'package'
 
+export type BridgeInstallStatus = 'package' | 'path' | 'degraded-path' | 'failed'
+export type BridgeInstallStage = BridgeLinkStage | 'prepare' | 'write-package' | 'write-patch'
+export type BridgeInstallReason = BridgeLinkReason | 'patch' | 'unknown'
+
+/** 仅显式修复流程可用的安装选项。 */
+export interface BridgeInstallOptions {
+  /** 允许把无法自动确认归属的占用项整体搬入隔离目录后重建；只能由用户确认的「修复桥接链接」传入。 */
+  allowQuarantineUnknown?: boolean
+}
+
+/**
+ * 安装/写入桥接的结果（v3.3.6 结构化）：
+ * - `package`：按请求以裸包名 + 可重建链接安装成功（可能带 healed/backupPath）；
+ * - `path`：显式请求路径模式且成功（dom 排障模式）；
+ * - `degraded-path`：只为类型契约保留；v3.3.6 的严格 auto 语义不再产生降级状态；
+ * - `failed`：结构化失败（reason + stage + 实际系统码 code + detail + conflictPath），不修改补丁。
+ */
 export interface BridgeInstallResult {
-  /** 实际生效的条目形态（package 模式回退时为 path）。 */
+  status: BridgeInstallStatus
+  /** 成功时的实际条目形态；失败时不带。 */
   installAs?: BridgeInstallMode
   /** 是否发生了文件变更（新增插件/补丁条目）。 */
   changed: boolean
-  /** 桥接插件文件绝对路径（安装失败时为空串）。 */
+  /** 桥接插件文件绝对路径（准备阶段失败时为空串）。 */
   pluginPath: string
   /** 桥接插件文件或补丁被重写（patch 条目已存在时 changed 可能为 false，但脚本更新/自愈后需重载面板生效）。 */
   pluginRewritten: boolean
-  /** 安装失败原因（成功时缺省）。 */
-  error?: string
+  /** 自愈（旧副本隔离/断链重建）成功时标记；仅 package 成功可能出现。 */
+  healed?: boolean
+  /** 自愈/显式修复把旧副本或占用项搬入隔离目录后的绝对路径（绝不删除原内容）。 */
+  backupPath?: string
+  /** 结构化失败原因类别；成功时缺省。 */
+  reason?: BridgeInstallReason
+  /** 结构化失败阶段。 */
+  stage?: BridgeInstallStage
+  /** 结构化失败代码：链接/文件系统错误保留实际系统码（如 EPERM/EACCES），逻辑拒绝用稳定大写码。 */
+  code?: string
+  /** 结构化失败详情（系统错误原文或拒绝原因）。 */
+  detail?: string
+  /** 冲突路径（通常为 profile/node_modules/dsh-obsidian-bridge）。 */
+  conflictPath?: string
 }
 
 /** 移除 dsh-fix 对 dsh-obsidian-bridge 的禁用覆盖块（`# dsh-fix: disabled entry "..."` + id + disabled:true）。
@@ -1859,20 +1863,56 @@ export function writeBridgeFiles(
    * 条目形态（v2.7.0 / A3）：
    *  · `path`（默认）＝现行 `name: file:///…index.mjs`，与所有已发布版本行为一致；
    *  · `package`＝裸包名 `name: dsh-obsidian-bridge` + profile 下 node_modules 链接，
-   *    这是装载器认得客户端半的**唯一**形态（它排除路径条目）。链接建不出来时自动退回 path。
+   *    这是装载器认得客户端半的**唯一**形态（它排除路径条目）。严格语义：链接对账失败时返回
+   *    `failed`，不改写补丁、不降级路径形态。
    */
   installAs: BridgeInstallMode = 'path',
+  opts: BridgeInstallOptions = {},
 ): BridgeInstallResult {
+  let stage: BridgeInstallStage = 'prepare'
+  let pluginPath = ''
+  let pluginRewritten = false
   try {
     const dir = dshProfileDir(profile, home)
+    pluginPath = bridgeModulePath(dir)
     mkdirSync(dir, { recursive: true })
+    const pkgDir = bridgePackageDir(dir)
+    mkdirSync(pkgDir, { recursive: true })
+
+    // v3.3.6：先完成链接对账（旧副本隔离/断链重建/占用拒绝），再写包文件与补丁。
+    // 链接失败时补丁保持原样，避免出现「开关/补丁/实际模式」互相矛盾的半套状态。
+    let linkHealed = false
+    let linkBackupPath: string | undefined
+    if (installAs === 'package') {
+      const link = reconcileBridgeLink(pkgDir, bridgePackageLinkPath(dir), {
+        home,
+        profile: profile === '' ? 'web' : profile,
+        ...(opts.allowQuarantineUnknown === true ? { allowQuarantineUnknown: true } : {}),
+      })
+      if (link.status === 'failed') {
+        return {
+          status: 'failed',
+          changed: false,
+          pluginPath,
+          pluginRewritten,
+          reason: link.reason,
+          stage: link.stage,
+          code: link.code,
+          detail: link.detail,
+          conflictPath: link.conflictPath,
+          ...(link.backupPath !== undefined ? { backupPath: link.backupPath } : {}),
+        }
+      }
+      linkHealed = link.healed
+      linkBackupPath = link.backupPath
+    }
+
+    stage = 'write-package'
     // 兼容兜底（dsh 0.1.5+）：profile 清单缺 version 时补上——同目录下其它松散模块也受益。
     // 它在下次请求时即生效、无需重启，因此不计入 changed（避免多余的"请重启"提示）。
     ensureProfileManifestVersion(dir)
 
     // ① 独立包：package.json（name/version 必须非空）+ index.mjs
-    const pkgDir = bridgePackageDir(dir)
-    mkdirSync(pkgDir, { recursive: true })
     // v3.3.0：运行时状态迁到 %TEMP%（bridgeStateDir）；清理旧版留在已安装包目录的台账/状态文件
     for (const legacyRuntime of ['active-file.json', 'inject-ledger.json', 'inject-log.jsonl']) {
       try {
@@ -1882,14 +1922,12 @@ export function writeBridgeFiles(
         // 清理失败不阻断安装
       }
     }
-    const pluginPath = bridgeModulePath(dir)
     const manifestPath = join(pkgDir, 'package.json')
     const manifest = bridgePackageManifest(version, installAs === 'package')
     if (!existsSync(manifestPath) || readFileSync(manifestPath, 'utf8') !== manifest) {
       atomicWrite(manifestPath, manifest)
     }
     const source = bridgePluginSource(bridgeStateDir(home, profile))
-    let pluginRewritten = false
     if (!existsSync(pluginPath) || contentHash(readFileSync(pluginPath, 'utf8')) !== contentHash(source)) {
       // 覆盖前备份（v2.3.1）：用户本地手改的桥接文件不被静默吞掉（.bak-local 固定名，保留最近一份）
       if (existsSync(pluginPath)) {
@@ -1931,34 +1969,28 @@ export function writeBridgeFiles(
         // 清不掉也无害（条目是 file://，装载器不扫描本包）
       }
     }
-    // 条目形态：默认 file:// 路径（现状）；package 模式改为裸包名，并在 profile 下建 node_modules 链接
+    // 条目形态：默认 file:// 路径；package 模式为裸包名（链接已在上方对账成功）
     let specifier = fileUrl
     let entrySource = `- insert:\n    - id: ${BRIDGE_ENTRY_ID}\n      name: ${fileUrl}\n`
-    let modeError = ''
     if (installAs === 'package') {
-      const link = bridgePackageLinkPath(dir)
-      const linked = ensurePackageLink(pkgDir, link)
-      if (linked) {
-        specifier = BRIDGE_PACKAGE_NAME
-        entrySource = `- insert:\n    - id: ${BRIDGE_ENTRY_ID}\n      name: ${BRIDGE_PACKAGE_NAME}\n`
-      } else {
-        // 链接建不出来就退回路径形态：宁可没有客户端半，也不能让桥接整个不加载
-        modeError = t('bridge.packageLinkFailed')
-      }
+      specifier = BRIDGE_PACKAGE_NAME
+      entrySource = `- insert:\n    - id: ${BRIDGE_ENTRY_ID}\n      name: ${BRIDGE_PACKAGE_NAME}\n`
     }
+    stage = 'write-patch'
     const upserted = upsertBridgeEntry(existing, entrySource, specifier)
     if (upserted.changed) atomicWrite(patchPath, upserted.content)
     if (!upserted.content.includes(specifier)) {
       return {
+        status: 'failed',
         changed: false,
         pluginPath,
         pluginRewritten,
+        reason: 'patch',
+        stage: 'write-patch',
+        code: 'PATCH_MERGE_FAILED',
         // 路径按当前 profile 报（v2.6.0 多 profile：写死 web 会把用户支到另一个档去）
-        error: t('bridge.patchMergeError', { patch: `~/.dsh/profiles/${profile === '' ? 'web' : profile}/cordis.patch.yml` }),
+        detail: t('bridge.patchMergeError', { patch: `~/.dsh/profiles/${profile === '' ? 'web' : profile}/cordis.patch.yml` }),
       }
-    }
-    if (modeError !== '') {
-      return { changed: upserted.changed, pluginPath, pluginRewritten, installAs: 'path', error: modeError }
     }
 
     // ③ 旧布局清理：条目已指向新模块后，备份并删除 profile 根目录下的旧 .mjs（失败也无害）
@@ -1974,19 +2006,35 @@ export function writeBridgeFiles(
       }
     }
     return {
+      status: installAs === 'package' ? 'package' : 'path',
+      installAs: specifier === BRIDGE_PACKAGE_NAME ? 'package' : 'path',
       changed: upserted.changed,
       pluginPath,
       pluginRewritten,
-      installAs: specifier === BRIDGE_PACKAGE_NAME ? 'package' : 'path',
+      ...(linkHealed ? { healed: true } : {}),
+      ...(linkBackupPath !== undefined ? { backupPath: linkBackupPath } : {}),
     }
   } catch (err) {
+    const code = errorCode(err)
     return {
+      status: 'failed',
       changed: false,
-      pluginPath: '',
-      pluginRewritten: false,
-      error: err instanceof Error ? err.message : String(err),
+      pluginPath,
+      pluginRewritten,
+      reason: code === 'EPERM' || code === 'EACCES' || code === 'EROFS' ? 'permission' : 'io',
+      stage,
+      code,
+      detail: err instanceof Error ? err.message : String(err),
     }
   }
+}
+
+function errorCode(err: unknown): string {
+  if (err !== null && typeof err === 'object' && 'code' in err) {
+    const code = (err as { code?: unknown }).code
+    if (typeof code === 'string' && code !== '') return code
+  }
+  return 'UNKNOWN'
 }
 
 /** 桥接是否已安装（独立包模块 + 补丁条目都在）。 */

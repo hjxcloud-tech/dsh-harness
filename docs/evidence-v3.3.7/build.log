@@ -1,0 +1,5 @@
+
+> dsh-obsidian-plugin@3.3.7 build
+> node esbuild.config.mjs production && node build.mjs
+
+installed to D:\Software\Obsidian\.obsidian\plugins\dsh-harness

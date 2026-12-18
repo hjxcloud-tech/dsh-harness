@@ -5,14 +5,15 @@
  * 插件的一键安装/重装必须配一个满足目标 DSH 的 Node。本模块只做「算」：版本比较、semver 范围子集、
  * DSH 版本 → Node 需求、下载目标选择、资产文件名/URL/校验和解析；下载/解压/探测在 `node-runtime.ts`。
  *
- * 事实来源（2026-12-15 核对 npm registry 与 https://nodejs.org/dist/index.json；改动前请重新核对）：
+ * 事实来源（2026-12-15 核对 npm registry 与 https://nodejs.org/dist/index.json；2026-12-17 复核 rc.3，
+ * 2026-12-18 复核 DSH 0.3.0-rc.4 的 npm package.json engines 与 rc.3 相同；改动前请重新核对）：
  * - `engines.node`：0.2.2-alpha.2–0.2.3-alpha.1 为 `>=24.9.0`；0.2.3-alpha.2 起（含 0.3.0-alpha.1 /
- *   rc.1 / rc.2）为 `^24.22.3 || >=26.13.1`；更早版本未声明 engines（沿用插件既有 ≥22.15 约定）。
+ *   rc.1 / rc.2 / rc.3 / rc.4）为 `^24.22.3 || >=26.13.1`；更早版本未声明 engines（沿用插件既有 ≥22.15 约定）。
  * - 候选目标：**26.15.0**（Node 26 线最新 LTS「Lithium」，2026-12-07 安全版；本机正以它运行
- *   DSH 0.3.0-rc.2，`node -v` = v26.15.0）、**24.22.3**（Krypton LTS，2026-11-10；DSH 0.3.0-rc.2
+ *   DSH 0.3.0-rc.2 / rc.3 / rc.4，`node -v` = v26.15.0）、**24.22.3**（Krypton LTS，2026-11-10；DSH 0.3.0-rc.2
  *   的 npm 发布工具链 `_nodeVersion` 与 engines 下界）、24.24.0、22.24.0（旧版回退）。
  * - 选 26.15.0 而非 24.22.3 的理由：两者都满足 0.3.x 的 engines；26.15.0 是当前 LTS 且带最新安全修复，
- *   并已被本机真实 DSH 0.3.0-rc.2 运行验证；24.22.3 保留为镜像/回退备选（也覆盖 `>=24.9.0` 的 0.2.2 线）。
+ *   并已被本机真实 DSH 0.3.0-rc.2 / rc.3 / rc.4 运行验证；24.22.3 保留为镜像/回退备选（也覆盖 `>=24.9.0` 的 0.2.2 线）。
  *
  * semver 子集：`||`、空格 AND、`^`、`~`、`>=`、`>`、`<=`、`<`、`=`、精确版本、`x`/`X`/`*` 通配、
  * 连字符区间 `a - b`、可选 `v` 前缀、预发布按 npm 语义（范围未显式含预发布时，预发布候选不匹配）。
@@ -349,12 +350,12 @@ export const DSH_NODE_ENGINES: readonly DshNodeEnginesRule[] = [
   {
     since: '0.2.3-alpha.2',
     engines: '^24.22.3 || >=26.13.1',
-    note: 'npm 核对：0.2.3-alpha.2 起（含 0.3.0-alpha.1 / rc.1 / rc.2）声明 ^24.22.3 || >=26.13.1',
+    note: 'npm 核对：0.2.3-alpha.2 起（含 0.3.0-alpha.1 / rc.1 / rc.2 / rc.3 / rc.4）声明 ^24.22.3 || >=26.13.1',
   },
 ]
 
 /** 离线表最后核验到的 DSH 版本；高于它的版本查表结果可能过时（`tableStale`）。 */
-export const DSH_NODE_TABLE_VERIFIED_THROUGH = '0.3.0-rc.2'
+export const DSH_NODE_TABLE_VERIFIED_THROUGH = '0.3.0-rc.4'
 
 /** 默认范围（目标版本不可解析时用最新一条，保证不选到过旧 Node）。 */
 function defaultRange(): string {
@@ -431,7 +432,7 @@ export const NODE_TARGET_TABLE: readonly NodeTargetRule[] = [
     target: '26.15.0',
     alternates: ['24.22.3'],
     reason:
-      'DSH 0.3.0-rc.2 的 engines；26.15.0 = Node 26 最新 LTS（Lithium，2026-12-07 安全版），本机以它运行 DSH 0.3.0-rc.2 实测；24.22.3 = DSH 0.3.0-rc.2 的 npm 发布工具链与 engines 下界（Krypton LTS）',
+      'DSH 0.3.0-rc.2 / rc.3 / rc.4 的 engines；26.15.0 = Node 26 最新 LTS（Lithium，2026-12-07 安全版），本机以它运行 DSH 0.3.0-rc.2 / rc.3 / rc.4 实测；24.22.3 = DSH 0.3.0-rc.2 / rc.3 / rc.4 的 npm 发布工具链（_nodeVersion 均为 24.22.3）与 engines 下界（Krypton LTS）',
   },
   {
     range: '>=24.9.0',

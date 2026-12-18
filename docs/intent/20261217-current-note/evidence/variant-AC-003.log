@@ -1,0 +1,44 @@
+# variant AC-003 for M-003
+# mutation: 开启时把旧版多行上下文带回来：追加换行、Vault 相对路径与写入授权宣告。
+# command (cwd = isolated copy): node node_modules/vitest/vitest.mjs run tests/intent-current-note.test.ts -t AC-003 --testTimeout 30000 --pool=threads --reporter=verbose
+# exit_code: 1
+
+
+ RUN  v2.1.9 C:/Users/Lenovo/AppData/Local/Temp/dsh-intent-variants-Hj2D6y/AC-003
+
+stdout | tests/intent-current-note.test.ts > intent 20261217-current-note (baseline v1 / design v1) > AC-003 开启自动关联时连接会话只得到一行纯路径事实
+[dsh-obsidian-bridge] apply called
+[dsh-obsidian-bridge] active-note context registered (session-scoped)
+
+ × tests/intent-current-note.test.ts > intent 20261217-current-note (baseline v1 / design v1) > AC-003 开启自动关联时连接会话只得到一行纯路径事实
+   → expected [ …(2) ] to have a length of 1 but got 2
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 7 skipped (8)
+   Start at  11:28:02
+   Duration  4.58s (transform 3.03s, setup 41ms, collect 3.20s, tests 178ms, environment 1ms, prepare 642ms)
+
+
+--- STDERR ---
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/intent-current-note.test.ts > intent 20261217-current-note (baseline v1 / design v1) > AC-003 开启自动关联时连接会话只得到一行纯路径事实
+AssertionError: expected [ …(2) ] to have a length of 1 but got 2
+
+- Expected
++ Received
+
+- 1
++ 2
+
+ ❯ tests/intent-current-note.test.ts:297:32
+    295|       expect(text.startsWith('[Obsidian 当前笔记] ')).toBe(true)
+    296|       expect(text).toContain(note)
+    297|       expect(text.split('\n')).toHaveLength(1)
+       |                                ^
+    298|       expect(text).not.toContain(SENTINEL)
+    299|       expect(text).not.toContain('Vault：')
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+

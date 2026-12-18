@@ -1,0 +1,18 @@
+桥接 package 模式落地探针
+  临时 DSH home   C:\Users\Lenovo\AppData\Local\Temp\dsh-pkg-verify-h6stni\.dsh
+
+PASS  0  path 模式铺底：条目是 file:/// 路径且不落客户端半
+PASS  A  条目是裸包名 name: dsh-obsidian-bridge（装载器只认这种）
+PASS  B  profile/node_modules/dsh-obsidian-bridge 链接指向桥接包目录
+PASS  C1  包清单含装载器必需字段（main / exports / dsh.client.platform）
+PASS  C2  包清单**不含** inject 声明（0.1.7-rc.1 实测：声明即启动异常）
+PASS  D  客户端半形状正确（__ModuleLoader__.load + setDraft 包装 + 父页回报）
+PASS  E  宿主半可 import 且 name 与包名一致（dsh-obsidian-bridge）
+PASS  F  幂等：同参数重写不产生变更
+PASS  G  链接位被同名普通目录占住 → status=failed/reason=occupied，补丁保持原样，占用目录不动
+PASS  G2  链接位是已确认的自有旧桥接实体副本 → 隔离到 home 同级 .dsh-bridge-quarantine 并重建 junction（package+healed+backupPath，旧文件哈希不变）
+PASS  G2b  Windows 真盘链接类型为 Junction
+PASS  G3  链接指向其它目录 → 不移动并返回 failed/foreign-link（保留外链指向）
+PASS  H  回切 path：条目变回 file:///、客户端半被清掉（不给扫描留假入口）
+
+结论：全部通过（13/13）

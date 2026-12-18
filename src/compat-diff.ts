@@ -23,9 +23,9 @@ import { globalDshManifestCandidates, readDshPackageIdentity } from './dsh-ident
 import { t } from './i18n'
 
 /** 指纹表所描述的版本——必须等于已登记实测上界（上界上推时同批重抓本表）。 */
-export const COMPAT_BASELINE_VERSION = '0.3.0-rc.2'
-/** 基线树 js/mjs/cjs 文件总数（2026-12-15 **全局安装树** 0.3.0-rc.2 实测扫描值：1482 文件 / 388 包；嵌套 387 + 根 @deepseek-ai/dsh）——「扫错树」护栏的依据。 */
-export const COMPAT_BASELINE_FILES = 1482
+export const COMPAT_BASELINE_VERSION = '0.3.0-rc.4'
+/** 基线树 js/mjs/cjs 文件总数（2026-12-18 **隔离安装树** 0.3.0-rc.4 实测扫描值：1484 文件 / 388 包，包集与全局树一致；rc.2 全局树为 1482 文件 / 388 包）——「扫错树」护栏的依据。 */
+export const COMPAT_BASELINE_FILES = 1484
 
 const SCANNED = ['.js', '.mjs', '.cjs']
 const MAX_FILE = 6 * 1024 * 1024
@@ -48,7 +48,10 @@ export interface SeamRow {
  * 新增 0.3.0 事件级适配器直接依赖的 7 个接缝（webserver/authorize、request、entry-url、upgrade、
  * readResource、browserPeer、getOrigin）。`hits: 0` 的三行（requestRejection、embed token 注入变量、
  * dsh-fix 工具名）是**实测事实**：要么已由上游删除、要么本就由插件/独立 npm 包注入，不在官方安装树里
- * ——基线零的触点只做「新出现」观察，永不算缺失。
+ * ——基线零的触点只做「新出现」观察，永不算缺失。2026-12-17 按 0.3.0-rc.3 隔离安装树复抓：35 项触点
+ * 计数全同（32 项非零 same、3 项 absent-both），仅扫描文件总数 1482→1484（新增 2 个符号零命中文件），
+ * 表内计数无需改动，仅同步基线版本与文件数。2026-12-18 按 0.3.0-rc.4 隔离安装树复抓：35 项触点计数仍全同，
+ * 扫描文件 1484 维持不变，表内计数无需改动，仅同步基线版本。
  */
 export const SEAM_BASELINE: readonly SeamRow[] = [
   { id: 'webServer.tapIndex', re: /tapIndex/g, why: '桥接往 index.html 注入页面脚本的唯一入口（0.3.0-rc.2：6/2→8/3）', hits: 8, files: 3 },

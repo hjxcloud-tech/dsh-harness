@@ -1,0 +1,37 @@
+# variant AC-006 for M-006
+# mutation: 把写授权与自动关联绑定：applyGrant 在 autoAssoc === false 时直接不注册可写根。
+# command (cwd = isolated copy): node node_modules/vitest/vitest.mjs run tests/intent-current-note.test.ts -t AC-006 --testTimeout 30000 --pool=threads --reporter=verbose
+# exit_code: 1
+
+
+ RUN  v2.1.9 C:/Users/Lenovo/AppData/Local/Temp/dsh-intent-variants-Hj2D6y/AC-006
+
+stdout | tests/intent-current-note.test.ts > intent 20261217-current-note (baseline v1 / design v1) > AC-006 写授权独立于自动关联且仅授予连接会话
+[dsh-obsidian-bridge] apply called
+[dsh-obsidian-bridge] active-note context registered (session-scoped)
+
+ × tests/intent-current-note.test.ts > intent 20261217-current-note (baseline v1 / design v1) > AC-006 写授权独立于自动关联且仅授予连接会话
+   → expected "spy" to be called 1 times, but got 0 times
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 7 skipped (8)
+   Start at  11:28:25
+   Duration  5.80s (transform 4.11s, setup 85ms, collect 4.23s, tests 165ms, environment 1ms, prepare 698ms)
+
+
+--- STDERR ---
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/intent-current-note.test.ts > intent 20261217-current-note (baseline v1 / design v1) > AC-006 写授权独立于自动关联且仅授予连接会话
+AssertionError: expected "spy" to be called 1 times, but got 0 times
+ ❯ tests/intent-current-note.test.ts:436:26
+    434|       // autoAssoc=false + allowWrite=true: connected S still receives…
+    435|       await t.runPreStep(agentS)
+    436|       expect(t.register).toHaveBeenCalledTimes(1)
+       |                          ^
+    437|       expect(t.register.mock.calls[0]?.[0]?.id).toBe('S-conn')
+    438|       expect(t.register.mock.calls[0]?.[1]).toBe(vault)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+

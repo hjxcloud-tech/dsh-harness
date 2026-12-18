@@ -1,0 +1,5 @@
+
+> dsh-obsidian-plugin@3.3.6 check:review
+> node scripts/check-review-lint.mjs
+
+✓ review-style checks passed (eslint-disable pairing/description + manifest BOM/description + no static style assignment + lockfile official-registry/version)

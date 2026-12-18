@@ -68,7 +68,13 @@ jobs:
             --title "$tag" \
             --notes "DeepSeek Harness Obsidian plugin $tag
 
-          What's new in 3.3.4:
+          What's new in 3.3.7:
+          - Adapted to DSH 0.3.0-rc.4 (following rc.3): verified range upper bound and compatibility seam baseline now cover 0.3.0-rc.4
+          - Document-name suggestions for @: type a document name after @, or press Space after @ for names with spaces, to search and rank vault text notes by title relevance and insert an exact file mention
+          - Fixed bridge link failures caused by an older physical copy: a confirmed older copy is quarantined intact under .dsh-bridge-quarantine beside DSH_HOME and the junction is rebuilt; other occupants, foreign links or permission/IO failures leave the patch untouched with structured reasons, and Bridge status shows requested/actual mode, conflict and backup paths, plus a confirmed Repair bridge link action
+          - README corrected and shortened: the Auto-associate current note default is now shown as off, with tighter feature, settings, privacy and troubleshooting sections
+
+          Earlier in 3.3.4:
           - Associate the current note is now off by default: it is turned off once on the first load after upgrading (later manual choices are respected), and the on-state description now ends with “may distract AI to some extent”
 
           Earlier in 3.3.3:
@@ -116,7 +122,7 @@ jobs:
           - Durable backup and repair for chat history, patch/bridge entries, profile manifests and workspace index
           - Multi-profile coexistence and isolated DSH_HOME data directories
           - Custom service endpoint (IPv4/IPv6) and native HTTPS, one-click phone access with certificate trust helpers
-          - Compatibility verdict is shown, never shouted: verified range 0.1.5-rc.1 ~ 0.3.0-rc.2, live-bridge check and read-only seam self-check
+          - Compatibility verdict is shown, never shouted: verified range 0.1.5-rc.1 ~ 0.3.0-rc.4, live-bridge check and read-only seam self-check
           - Update channel you control (stable / follow official releases / include alpha); a version is only offered after it appears as a GitHub release of the official repo
           - Only the official DSH package counts; versions come from official manifests, never from third-party same-named packages
           - Bilingual UI (Chinese / English); other system languages fall back to English

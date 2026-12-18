@@ -23,10 +23,11 @@ import { backupAndRepairDshData, type BackupRepairResult, type DshRepairProgress
 import { BackupOnlyConfirmModal, BackupOnlyResultModal, BackupRepairResultModal, RepairFromBackupModal } from './backup-repair-modal'
 import { listSessions, resolveTargetSession, resetDshApiSession, sendTextToSession } from './dsh-api'
 import { StartupProfiler } from './startup-profiler'
-import { type BridgeInstallMode, embedFrameUrl, hotkeyToPassthroughKey, isBridgeInstalled, writeBridgeFiles } from './bridge'
+import { type BridgeInstallMode, type BridgeInstallResult, embedFrameUrl, hotkeyToPassthroughKey, isBridgeInstalled, writeBridgeFiles } from './bridge'
+import { inspectBridgeLink, type BridgeLinkState } from './bridge-link'
 import { bridgeStateDir } from './bridge-state-dir'
 import { BRIDGE_LIVE_HEARTBEAT_MS, clearBridgeLiveState, makeBridgeLiveState, writeBridgeLiveState } from './bridge-live-state'
-import { removeBridgeInstall } from './bridge-toggle'
+import { bridgeInstallPaths, removeBridgeInstall } from './bridge-toggle'
 import { BridgeDisableModal } from './bridge-info-modal'
 import { expandDshHomePath, resolveDshHome } from './dsh-home'
 import { buildVaultStatePayload, clearActiveFileState, formatVaultMention, isActiveFileExtension, makeActiveFileState, writeActiveFileState, type VaultFileInput } from './active-file'
@@ -249,6 +250,8 @@ export default class DshHarnessPlugin extends Plugin {
    * 只接受来自当前面板 iframe 的上报，且在 `dsh-bridge-ready` 时重置（面板重建后需重新上报）。
    */
   private bridgeSetDraftCapable = false
+  /** v3.3.6：最近一次桥接安装/重写结果（设置页健康状态据此展示结构化失败原因与隔离备份路径）。 */
+  private lastBridgeInstallResult: BridgeInstallResult | null = null
   /** v2.5.2：最近一次下发给该 frame 的草稿文本 + frame（相同草稿不重复下发，长会话下父页 selectionchange 会高频重发）。 */
   private lastDraftFrame: HTMLIFrameElement | null = null
   private lastDraftText = ''
@@ -553,7 +556,7 @@ export default class DshHarnessPlugin extends Plugin {
    * 桥接补丁条目的安装形态（v2.8.0）：由「填充写入方式」推导。
    * `auto` → `package`（裸包名条目 + profile 下 node_modules 链接）——这是装载器认得 `client.js`
    * 的唯一形态，也是官方 `setDraft` 的唯一来源；`dom` → `path`（历史形态，行为与旧版逐字一致）。
-   * 链接建不出来时 `writeBridgeFiles` 会自动退回 path 并把原因写进 `error`。
+   * v3.3.6 严格语义：链接对账失败时 `writeBridgeFiles` 返回结构化 failed，不改补丁、不静默降级。
    */
   private bridgeInstallMode(): BridgeInstallMode {
     return installModeFor(normalizeBridgeInputMode(this.settings.bridgeInputMode))
@@ -564,12 +567,13 @@ export default class DshHarnessPlugin extends Plugin {
   private installBridge(): void {
     if (!this.settings.bridgeEnabled) return
     const result = writeBridgeFiles(this.dshHomeDir(), this.manifest.version, this.settings.profile, this.bridgeInstallMode())
-    if (result.error) {
-      console.warn('[dsh-harness] 桥接安装失败:', result.error)
+    this.lastBridgeInstallResult = result
+    if (result.status === 'failed') {
+      console.warn('[dsh-harness] 桥接安装失败:', this.describeBridgeInstallFailure(result))
       return
     }
     // patch 新增（changed）或插件脚本重写/自愈（pluginRewritten）都要提示
-    if (result.changed || result.pluginRewritten) {
+    if (result.changed || result.pluginRewritten || result.healed === true) {
       new Notice(t('notice.bridgeInstalled'), 10000)
     }
   }
@@ -583,11 +587,12 @@ export default class DshHarnessPlugin extends Plugin {
     if (!this.settings.bridgeEnabled) return
     if (!isBridgeInstalled(this.dshHomeDir(), this.settings.profile)) return
     const result = writeBridgeFiles(this.dshHomeDir(), this.manifest.version, this.settings.profile, this.bridgeInstallMode())
-    if (result.error) {
-      console.warn('[dsh-harness] 更新后桥接重写失败:', result.error)
+    this.lastBridgeInstallResult = result
+    if (result.status === 'failed') {
+      console.warn('[dsh-harness] 更新后桥接重写失败:', this.describeBridgeInstallFailure(result))
       return
     }
-    if (result.changed || result.pluginRewritten) {
+    if (result.changed || result.pluginRewritten || result.healed === true) {
       new Notice(t('notice.bridgeRewritten'), 10000)
     }
   }
@@ -993,8 +998,9 @@ export default class DshHarnessPlugin extends Plugin {
     // ⑤ 桥接装进新 profile（幂等；条目/包目录都在 profiles/<p>/ 下）；桥接总开关关闭时不写
     if (this.settings.bridgeEnabled) {
       const bridge = writeBridgeFiles(this.dshHomeDir(), this.manifest.version, next, this.bridgeInstallMode())
-      if (bridge.error) {
-        new Notice(t('settings.bridge.rewrite.fail', { err: bridge.error }), 12000)
+      this.lastBridgeInstallResult = bridge
+      if (bridge.status === 'failed') {
+        new Notice(t('settings.bridge.rewrite.fail', { err: this.describeBridgeInstallFailure(bridge) }), 12000)
       }
     }
     // ⑥ 重建服务（新默认命令随之生成——仅当用户未自定义命令）
@@ -2136,13 +2142,252 @@ export default class DshHarnessPlugin extends Plugin {
     return false
   }
 
-  /** 桥接状态摘要（设置页展示用）。 */
-  getBridgeStatus(): { enabled: boolean; installed: boolean; ready: boolean } {
+  /** 桥接状态摘要（设置页展示请求形态/实际形态/链接健康/结构化失败与隔离备份路径）。 */
+  getBridgeStatus(): {
+    enabled: boolean
+    installed: boolean
+    ready: boolean
+    requestedMode: BridgeInstallMode
+    actualMode: 'package' | 'path' | 'none'
+    packageMode: boolean
+    linkState: BridgeLinkState
+    needsRepair: boolean
+    healthText: string
+    conflictPath: string
+    backupPath?: string
+    reason?: string
+    stage?: string
+    code?: string
+    detail?: string
+  } {
+    const home = this.dshHomeDir()
+    const profile = this.settings.profile
+    const paths = bridgeInstallPaths(home, profile)
+    const inspection = inspectBridgeLink(paths.packageDir, paths.linkPath)
+    const requestedMode = this.bridgeInstallMode()
+    const last = this.lastBridgeInstallResult
+    const lastFailed = last !== null && last.status === 'failed' ? last : null
+    let reason: string | undefined
+    let stage: string | undefined
+    let code: string | undefined
+    let detail: string | undefined
+    let conflictPath = paths.linkPath
+    let backupPath: string | undefined
+    let needsRepair = false
+    const linkStages: readonly string[] = ['inspect', 'quarantine', 'remove-link', 'create-link', 'verify']
+
+    if (requestedMode === 'package') {
+      if (inspection.state === 'legacy-copy') {
+        reason = 'legacy-copy'
+        stage = 'inspect'
+        code = 'LEGACY_COPY'
+        detail = inspection.detail
+        needsRepair = true
+      } else if (inspection.state === 'foreign-link') {
+        reason = 'foreign-link'
+        stage = inspection.stage ?? 'inspect'
+        code = inspection.code ?? 'FOREIGN_LINK'
+        detail = inspection.detail
+        needsRepair = true
+      } else if (inspection.state === 'occupied') {
+        reason = 'occupied'
+        stage = inspection.stage ?? 'inspect'
+        code = inspection.code ?? 'OCCUPIED'
+        detail = inspection.detail
+        needsRepair = true
+      } else if (inspection.state === 'error') {
+        reason = inspection.reason ?? 'io'
+        stage = inspection.stage ?? 'inspect'
+        code = inspection.code ?? 'UNKNOWN'
+        detail = inspection.detail
+        needsRepair = true
+      } else if (inspection.state === 'broken-own-link') {
+        reason = 'broken-link'
+        stage = 'inspect'
+        code = 'BROKEN_OWN_LINK'
+        detail = inspection.detail
+        needsRepair = true
+      } else if (inspection.state === 'absent' && this.settings.bridgeEnabled) {
+        reason = 'missing'
+        stage = 'inspect'
+        code = 'LINK_MISSING'
+        detail = inspection.detail
+        needsRepair = true
+      }
+    }
+    if (this.settings.bridgeEnabled && reason === undefined && paths.actualMode !== requestedMode) {
+      reason = 'mode-mismatch'
+      stage = 'inspect'
+      code = `ACTUAL_${paths.actualMode.toUpperCase()}_REQUESTED_${requestedMode.toUpperCase()}`
+      detail = `requested ${requestedMode}, actual ${paths.actualMode}`
+      needsRepair = true
+    }
+
+    if (lastFailed !== null) {
+      reason = lastFailed.reason ?? reason
+      stage = lastFailed.stage ?? stage
+      code = lastFailed.code ?? code
+      detail = lastFailed.detail ?? detail
+      conflictPath = lastFailed.conflictPath ?? conflictPath
+      backupPath = lastFailed.backupPath ?? backupPath
+      needsRepair = needsRepair || (lastFailed.stage !== undefined && linkStages.includes(lastFailed.stage))
+    } else if (last !== null && last.healed === true && last.backupPath !== undefined && paths.packageMode) {
+      backupPath = last.backupPath
+    }
+
+    const healedSelf = last !== null && last.healed === true && paths.packageMode && lastFailed === null
+    const healthText = this.bridgeLinkHealthText({
+      reason,
+      stage,
+      code,
+      detail,
+      conflictPath,
+      ...(backupPath !== undefined ? { backupPath } : {}),
+      healed: healedSelf,
+    })
     return {
       enabled: this.settings.bridgeEnabled,
-      installed: isBridgeInstalled(this.dshHomeDir(), this.settings.profile),
+      installed: paths.installed,
       ready: this.bridgeReady,
+      requestedMode,
+      actualMode: paths.actualMode,
+      packageMode: paths.packageMode,
+      linkState: paths.linkState,
+      needsRepair,
+      healthText,
+      conflictPath,
+      ...(backupPath !== undefined ? { backupPath } : {}),
+      ...(reason !== undefined ? { reason } : {}),
+      ...(stage !== undefined ? { stage } : {}),
+      ...(code !== undefined ? { code } : {}),
+      ...(detail !== undefined ? { detail } : {}),
     }
+  }
+
+  /** 结构化失败的本地化描述（设置页/通知共用；保留阶段与实际系统码）。 */
+  describeBridgeInstallFailure(result: BridgeInstallResult): string {
+    const reason = this.bridgeLinkReasonText(result.reason)
+    const detail = result.detail ?? ''
+    if (result.stage === undefined && result.code === undefined) {
+      return detail !== '' ? detail : reason
+    }
+    return t('settings.bridge.link.failureDetail', {
+      reason,
+      stage: result.stage ?? '',
+      code: result.code ?? '',
+      detail,
+    })
+  }
+
+  private bridgeLinkReasonText(reason?: string): string {
+    switch (reason) {
+      case 'occupied':
+        return t('settings.bridge.link.reason.occupied')
+      case 'foreign-link':
+        return t('settings.bridge.link.reason.foreignLink')
+      case 'broken-link':
+        return t('settings.bridge.link.reason.brokenLink')
+      case 'permission':
+        return t('settings.bridge.link.reason.permission')
+      case 'missing':
+        return t('settings.bridge.link.reason.missing')
+      case 'legacy-copy':
+        return t('settings.bridge.link.reason.legacyCopy')
+      case 'patch':
+        return t('settings.bridge.link.reason.patch')
+      case 'mode-mismatch':
+        return t('settings.bridge.link.reason.modeMismatch')
+      case 'io':
+        return t('settings.bridge.link.reason.io')
+      default:
+        return t('settings.bridge.link.reason.io')
+    }
+  }
+
+  private bridgeLinkHealthText(info: {
+    reason?: string
+    stage?: string
+    code?: string
+    detail?: string
+    conflictPath?: string
+    backupPath?: string
+    healed: boolean
+  }): string {
+    const lines: string[] = []
+    if (info.reason !== undefined) {
+      lines.push(
+        t('settings.bridge.link.issueLine', {
+          reason: this.bridgeLinkReasonText(info.reason),
+          stage: info.stage ?? '',
+          code: info.code ?? '',
+        }),
+      )
+      if (info.detail !== undefined && info.detail !== '') {
+        lines.push(t('settings.bridge.link.detailLine', { detail: info.detail }))
+      }
+      if (info.conflictPath !== undefined && info.conflictPath !== '') {
+        lines.push(t('settings.bridge.link.conflictLine', { path: info.conflictPath }))
+      }
+    }
+    if (info.healed) {
+      lines.push(t('settings.bridge.link.healedLine', { path: info.backupPath ?? '' }))
+    } else if (info.backupPath !== undefined && info.backupPath !== '') {
+      lines.push(t('settings.bridge.link.backupLine', { path: info.backupPath }))
+    }
+    return lines.join('\n')
+  }
+
+  /** 设置页「重新写入」入口（统一记录最近结果，供健康状态展示）。 */
+  rewriteBridgeFilesNow(): BridgeInstallResult {
+    const result = writeBridgeFiles(
+      this.dshHomeDir(),
+      this.manifest.version,
+      this.settings.profile,
+      this.bridgeInstallMode(),
+    )
+    this.lastBridgeInstallResult = result
+    return result
+  }
+
+  /** 设置页确认后的「修复桥接链接」：整体隔离占用项 → 重建链接 → 重试桥接写入。 */
+  requestBridgeLinkRepair(): void {
+    const s = this.getBridgeStatus()
+    if (s.requestedMode !== 'package') return
+    new ConfirmModal(this.app, {
+      title: t('settings.bridge.link.repair.confirmTitle'),
+      body: t('settings.bridge.link.repair.confirmBody', { path: s.conflictPath }),
+      danger: t('settings.bridge.link.repair.confirmDanger'),
+      confirmText: t('settings.bridge.link.repair.confirmBtn'),
+      onConfirm: () => this.repairBridgeLink(),
+    }).open()
+  }
+
+  private async repairBridgeLink(): Promise<void> {
+    const wasEnabled = this.settings.bridgeEnabled
+    if (!wasEnabled) {
+      this.settings.bridgeEnabled = true
+      await this.saveSettings()
+    }
+    const r = writeBridgeFiles(this.dshHomeDir(), this.manifest.version, this.settings.profile, 'package', {
+      allowQuarantineUnknown: true,
+    })
+    this.lastBridgeInstallResult = r
+    if (r.status === 'failed') {
+      if (!wasEnabled) {
+        this.settings.bridgeEnabled = false
+        await this.saveSettings()
+      }
+      new Notice(t('settings.bridge.link.repair.fail', { err: this.describeBridgeInstallFailure(r) }), 12000)
+      refreshSettingTab(this.settingsTab)
+      return
+    }
+    if (!wasEnabled) {
+      this.scheduleActiveFileSync(0)
+      this.lastVaultStateKey = ''
+      this.pushVaultState(true)
+    }
+    new Notice(t('settings.bridge.link.repair.updated'), 10000)
+    refreshSettingTab(this.settingsTab)
   }
 
   /**
@@ -2187,6 +2432,7 @@ export default class DshHarnessPlugin extends Plugin {
       // 清掉可能残留的待写入草稿与选区守卫
       this.pendingAutoDraft = null
       this.selectionDirtyWhileInFrame = false
+      this.lastBridgeInstallResult = null
       new Notice(r.error !== undefined ? t('settings.bridge.rewrite.fail', { err: r.error }) : t('notice.bridgeDisabled'), 10000)
       refreshSettingTab(this.settingsTab)
       return
@@ -2194,10 +2440,11 @@ export default class DshHarnessPlugin extends Plugin {
     this.settings.bridgeEnabled = true
     await this.saveSettings()
     const r = writeBridgeFiles(this.dshHomeDir(), this.manifest.version, this.settings.profile, this.bridgeInstallMode())
-    if (r.error !== undefined) {
+    this.lastBridgeInstallResult = r
+    if (r.status === 'failed') {
       this.settings.bridgeEnabled = false
       await this.saveSettings()
-      new Notice(t('settings.bridge.rewrite.fail', { err: r.error }), 12000)
+      new Notice(t('settings.bridge.rewrite.fail', { err: this.describeBridgeInstallFailure(r) }), 12000)
       refreshSettingTab(this.settingsTab)
       return
     }
@@ -2280,7 +2527,8 @@ export default class DshHarnessPlugin extends Plugin {
       }
       if (this.settings.bridgeEnabled) {
         const bridge = writeBridgeFiles(nextHome, this.manifest.version, this.settings.profile, this.bridgeInstallMode())
-        if (bridge.error !== undefined) throw new Error(bridge.error)
+        this.lastBridgeInstallResult = bridge
+        if (bridge.status === 'failed') throw new Error(this.describeBridgeInstallFailure(bridge))
       }
       this.reconfigureService()
       this.resetAuthState()
@@ -2863,8 +3111,11 @@ export default class DshHarnessPlugin extends Plugin {
       // 恢复出来的 cordis.patch.yml 会把刚 upsert 的桥接条目覆盖掉（v2.9.8）
       modal.update(92, t('cleanup.step.verify'))
       const restored = await restoreDshData(backupDir, home)
+      let bridgeInstallDetail = ''
       if (this.settings.bridgeEnabled) {
-        writeBridgeFiles(this.dshHomeDir(), this.manifest.version, this.settings.profile, this.bridgeInstallMode())
+        const bridgeWrite = writeBridgeFiles(this.dshHomeDir(), this.manifest.version, this.settings.profile, this.bridgeInstallMode())
+        this.lastBridgeInstallResult = bridgeWrite
+        if (bridgeWrite.status === 'failed') bridgeInstallDetail = this.describeBridgeInstallFailure(bridgeWrite)
       }
       const state = await this.service.ensureOnline(true)
       await this.refreshView()
@@ -2894,9 +3145,10 @@ export default class DshHarnessPlugin extends Plugin {
         repoDeleted,
         cliNote,
         state.kind !== 'online' ? t('notice.restartFailed', { msg: state.message }) : '',
+        bridgeInstallDetail !== '' ? t('cleanup.bootFail', { detail: bridgeInstallDetail }) : '',
         bootOk ? '' : t('cleanup.bootFail', { detail: bootDetail }),
       ]
-      return { ok: state.kind === 'online' && bootOk, message: parts.filter(Boolean).join(' ') }
+      return { ok: state.kind === 'online' && bootOk && bridgeInstallDetail === '', message: parts.filter(Boolean).join(' ') }
     } catch (err) {
       modal.fail()
       modal.close()

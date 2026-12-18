@@ -1,0 +1,249 @@
+schema_version: 1
+change_id: "20261217-current-note"
+title: "dsh-obsidian 当前笔记关联、按需注入与会话隔离（README 创作意图验收）"
+baseline_version: 1
+scope:
+  summary: "在 dsh-obsidian v3.3.4 / DSH 0.3.0-rc.2 的桌面场景中，验证「自动关联当前笔记」开关及其桥接上下文：默认值与旧数据迁移、开启时常驻的一行上下文、关闭时按需注入、连接会话隔离与 10 秒失效、写授权独立，以及关闭后原生 @ 仍推荐当前笔记。"
+  in_scope:
+    - "全新安装的自动关联默认值；旧版 data.json 的一次性关闭迁移与用户手动重新开启的保持"
+    - "自动关联开启时对面板连接会话提供的当前笔记上下文内容与格式"
+    - "自动关联关闭时的按需注入触发条件、一次性与去重、模糊指代与选区消息的跳过"
+    - "bridge-live 心跳的会话隔离与 10 秒 TTL 失效"
+    - "Vault 写根授权与自动关联开关独立、只授予连接会话及撤销时机"
+    - "自动关联关闭时 DSH 原生 @ 仍把当前笔记排第一并推荐；README 设置表默认值描述一致性"
+  out_of_scope:
+    - "一键安装 DSH / Node、依赖与镜像下载、版本更新检查"
+    - "服务启停、进程生命周期、端口、TLS、手机远程访问"
+    - "一键备份、从备份修复、会话修复"
+    - "完整 Obsidian 设置页与面板的视觉、布局、滚动与无障碍"
+    - "模型自身能否理解模糊指代、是否产生幻觉；只验证注入机制"
+    - "多面板/多连接会话、Linux 与 macOS 实机路径"
+    - "除当前笔记关联与相关桥接外的其他 README 承诺（如框选编辑协议全文、点击打开产物）"
+sources:
+  - id: SRC-001
+    path: "README.md"
+    title: "DeepSeek Harness for Obsidian — README（中文/English）"
+    authority: "approved-requirement"
+    revision: "git:e1b42eb；SHA-256 0CB592E6DE933C6055FE2332E0026F1B58085F290126EC273BAE906C50A22F82"
+  - id: SRC-002
+    path: "docs/v3.3.4-自动关联默认关闭.md"
+    title: "v3.3.4 自动关联当前笔记默认关闭（设计、验收与发布记录）"
+    authority: "approved-design"
+    revision: "v3.3.4 / 2026-12-16"
+  - id: SRC-003
+    path: "docs/v3.3.2-桥接按需注入与提示词精简设计文档.md"
+    title: "v3.3.2 桥接按需注入与提示词精简设计文档"
+    authority: "approved-design"
+    revision: "v3.3.2 / 2026-12-16"
+  - id: SRC-004
+    path: "docs/v3.3.0-桥接连接感知与提示词精简设计文档.md"
+    title: "v3.3.0 桥接连接感知与提示词精简设计文档"
+    authority: "approved-design"
+    revision: "v3.3.0 / 2026-12-16"
+intents:
+  - id: INT-001
+    statement: "全新安装且没有既有设置数据时，「自动关联当前笔记」（activeFileContext）默认关闭。"
+    kind: rule
+    priority: P0
+    status: confirmed
+    source:
+      refs: [SRC-002]
+      locator: "docs/v3.3.4-自动关联默认关闭.md L7、L24（设计 / 验收）"
+      quote: "DEFAULT_SETTINGS.activeFileContext 改为 false：新安装默认不常驻注入当前笔记，用户可手动开启。"
+    confirmation:
+      by: "用户（本次会话项目负责人）"
+      at: "2026-12-17T11:16:35+08:00"
+      basis: "H1 确认：用户选择 Q-001 方案 A，并以 '确认，按此范围与优先级封存' 批准 v1 基线。"
+    applicability: "无既有 data.json 的全新安装；DSH Web 面板；插件 3.3.4。"
+    oracle:
+      observable: "首次加载插件后生效并持久化的 activeFileContext 设置值。"
+      expected: "activeFileContext === false（默认不常驻关联当前笔记）。"
+      tolerance: "布尔严格相等，无容差。"
+      window: "首次加载设置完成时。"
+      preconditions: "空数据目录，无既有 data.json；桥接与服务配置不参与该判定。"
+    nfr: null
+    question_refs: [Q-001]
+  - id: INT-002
+    statement: "旧版 data.json 缺少迁移标记 activeFileContextMigratedOff 时，升级后首次加载把 activeFileContext 关闭一次并写入标记为 true；此后用户手动开启，再次加载必须保持开启，不再被强制关闭。"
+    kind: boundary
+    priority: P0
+    status: confirmed
+    source:
+      refs: [SRC-002]
+      locator: "docs/v3.3.4-自动关联默认关闭.md L8、L25（设计 / 验收）"
+      quote: "旧版用户（data.json 无迁移标记）在升级后首次加载时强制把 activeFileContext 关闭一次，并写入 activeFileContextMigratedOff: true；之后加载不再覆盖用户选择（用户可自行重新开启）。"
+    confirmation:
+      by: "用户（本次会话项目负责人）"
+      at: "2026-12-17T11:16:35+08:00"
+      basis: "H1 确认：用户选择 Q-001 方案 A，并以 '确认，按此范围与优先级封存' 批准 v1 基线。"
+    applicability: "从旧版本升级、data.json 无 activeFileContextMigratedOff 的用户；仅首次加载迁移。"
+    oracle:
+      observable: "加载插件后内存与 data.json 中 activeFileContext 与 activeFileContextMigratedOff 的值。"
+      expected: "旧数据 activeFileContext=true 且无迁移标记：首次加载后 activeFileContext=false、activeFileContextMigratedOff=true；随后用户把 activeFileContext 设为 true 再重新加载：仍为 true、标记 true。"
+      tolerance: "布尔值精确相等；迁移只发生一次。"
+      window: "每次插件加载设置完成时。"
+      preconditions: "构造旧版 data.json：activeFileContext=true，无 activeFileContextMigratedOff 字段。"
+    nfr: null
+    question_refs: [Q-001]
+  - id: INT-003
+    statement: "自动关联开启时，面板当前连接的 DSH 会话的当前笔记上下文为一行纯事实：以 `[Obsidian 当前笔记] ` 开头并含当前笔记绝对路径，不含笔记正文，不含 Vault 相对路径、字数/体量、使用规则或写入授权宣告。"
+    kind: data
+    priority: P0
+    status: confirmed
+    source:
+      refs: [SRC-001, SRC-003]
+      locator: "README.md L178、L32；docs/v3.3.2-桥接按需注入与提示词精简设计文档.md §2.1（L23-L28）"
+      quote: "连接会话保持一行 `[Obsidian 当前笔记] <绝对路径>`（不传正文）……不再含 Vault 相对路径、字数/体量、`使用规则：`、`按需 read`、`未要求不改`、`已获本 Vault 写入授权`。"
+    confirmation:
+      by: "用户（本次会话项目负责人）"
+      at: "2026-12-17T11:16:35+08:00"
+      basis: "H1 确认：用户以 '确认，按此范围与优先级封存' 批准 v1 基线；依据为 README 与已批准设计文档。"
+    applicability: "桥接启用、面板连接会话心跳有效、自动关联开启、当前笔记已打开。"
+    oracle:
+      observable: "连接会话构建的当前笔记上下文文本（systemPrompt.context 的返回值）。"
+      expected: "文本以 `[Obsidian 当前笔记] ` 开头，含当前笔记绝对路径；按换行拆分恰为 1 行；不含当前笔记正文哨兵；不含 `Vault：`、`约 ` 字数体量、`使用规则`、`已获` 等授权宣告。"
+      tolerance: "前缀与绝对路径精确包含；行数严格等于 1；禁止子串出现次数为 0。"
+      window: "连接心跳有效、自动关联开启时的上下文构建调用。"
+      preconditions: "桥接启用；bridge-live 指向会话 S 且未过期；activeFileContext=true；当前笔记正文含唯一哨兵；allowWrite 任取 true/false。"
+    nfr: null
+    question_refs: []
+  - id: INT-004
+    statement: "自动关联关闭时，连接会话不返回常驻当前笔记上下文；仅当该会话最新一条真实用户消息明确包含「当前笔记」「当前文件」「@当前笔记」「@当前文件」（英文 current note/current file）时，投递一次含真实路径的按需上下文；同一消息只注入一次，模糊指代（这篇/文章）不触发，含 BRIDGES 选区隐式行的消息跳过当前笔记注入，其它会话不触发。"
+    kind: rule
+    priority: P0
+    status: confirmed
+    source:
+      refs: [SRC-001, SRC-003]
+      locator: "README.md L178、L32；docs/v3.3.2-桥接按需注入与提示词精简设计文档.md §2.2（L30-L38）"
+      quote: "autoAssoc=false 时，systemPrompt.context 不返回常驻内容（连接会话也为空）。在**当前连接会话**的 `agent/pre-step` 中检查最新一条真实用户消息：明确包含「当前笔记」「当前文件」「@当前笔记」「@当前文件」（英文 `current note` / `current file` 也识别）→ 通过一次性 inbox 注入同一行真实路径与指代；同一条消息只注入一次。普通无关消息不注入；模糊的「这篇」「文章」不猜测、不注入。带有 Obsidian 选区隐式行（BRIDGES 行）的消息跳过当前笔记上下文注入。其它未连接会话不注入。"
+    confirmation:
+      by: "用户（本次会话项目负责人）"
+      at: "2026-12-17T11:16:35+08:00"
+      basis: "H1 确认：用户以 '确认，按此范围与优先级封存' 批准 v1 基线；依据为 README 与已批准设计文档。"
+    applicability: "autoAssoc=false、桥接开启；观察对象为 DSH 面板连接会话及一个对照会话。"
+    oracle:
+      observable: "agent/pre-step 实际投递给连接会话的 inbox / 运行时上下文，以及 systemPrompt.context 的返回值。"
+      expected: "常驻 context 为空。对连接会话 S：(a) 最新真实用户消息为「请编辑当前笔记」→ 恰有 1 次按需注入，文本含 `[Obsidian 当前笔记]` 与绝对路径；同一消息再次经过 pre-step → 不新增注入；(b) 消息仅为「帮我改一下这篇」或「文章」→ 0 次注入；(c) 消息带 BRIDGES 选区隐式行 → 跳过当前笔记注入；(d) 会话 T 发「请编辑当前笔记」→ 0 次注入。"
+      tolerance: "注入次数为精确整数；路径完整精确包含；文本不含笔记正文。"
+      window: "每次 agent/pre-step 返回决策时。"
+      preconditions: "bridge-live 指向 S 且有效；active-file.autoAssoc=false；消息是最新一条真实用户消息。"
+    nfr: null
+    question_refs: []
+  - id: INT-005
+    statement: "当前笔记上下文仅对面板当前连接的 DSH 会话生效；bridge-live 心跳缺失、会话 ID 不匹配或超过 10 秒 TTL 时不得注入上下文，面板关闭或 Obsidian 退出后约 10 秒自动失效，其它 DSH 会话不受影响。"
+    kind: boundary
+    priority: P0
+    status: confirmed
+    source:
+      refs: [SRC-001, SRC-004]
+      locator: "README.md L178；docs/v3.3.0-桥接连接感知与提示词精简设计文档.md §2.1（L21-L24）"
+      quote: "仅对面板当前连接的 DSH 会话生效，面板关闭或 Obsidian 退出后约 10 秒自动失效，其它 DSH 会话不受影响。……仅连接会话返回，其它会话返回空。"
+    confirmation:
+      by: "用户（本次会话项目负责人）"
+      at: "2026-12-17T11:16:35+08:00"
+      basis: "H1 确认：用户以 '确认，按此范围与优先级封存' 批准 v1 基线；依据为 README 与已批准设计文档。"
+    applicability: "桥接开启、自动关联开启；以 bridge-live.json 的心跳为连接判据。"
+    oracle:
+      observable: "以指定会话 ID 调用当前笔记上下文所得文本；bridge-live 心跳年龄。"
+      expected: "心跳指向 S 且年龄 9999ms → S 得到含绝对路径的上下文；T（≠S）→ 空/无注入；心跳年龄 10001ms、缺失或 sessionId 不匹配 → S 也为空/无注入。"
+      tolerance: "以 10000ms TTL 为界，测 9999ms 与 10001ms；会话 ID 严格相等。"
+      window: "每次上下文构建或心跳读取时。"
+      preconditions: "active-file 存在且 autoAssoc=true；bridge-live 可控时间戳与会话 ID；使用可控当前时间。"
+    nfr: null
+    question_refs: []
+  - id: INT-006
+    statement: "Vault 写入授权独立于自动关联开关并受连接会话约束：autoAssoc=false 且 allowWrite=true 时仍只对连接会话注册可写根；allowWrite=false、心跳过期、会话切换或不匹配时撤销/不授予；上下文提示文本不宣告写入授权。"
+    kind: side_effect
+    priority: P0
+    status: confirmed
+    source:
+      refs: [SRC-001, SRC-003]
+      locator: "README.md L178、L32；docs/v3.3.2-桥接按需注入与提示词精简设计文档.md §2.2（L32-L38）"
+      quote: "Vault 写入权限按当前连接会话由 sandbox 实际控制（与自动关联开关独立，不再写入提示词），由 DSH 工具直接改文件。"
+    confirmation:
+      by: "用户（本次会话项目负责人）"
+      at: "2026-12-17T11:16:35+08:00"
+      basis: "H1 确认：用户以 '确认，按此范围与优先级封存' 批准 v1 基线；依据为 README 与已批准设计文档。"
+    applicability: "桥接启用；只观察注册的可写根与撤销，不实际写入用户 Vault。"
+    oracle:
+      observable: "宿主向 sandbox 注册/撤销的 writable root 及对应会话；上下文文本中的写入授权宣告。"
+      expected: "autoAssoc=false、allowWrite=true、S 连接 → S 获得 Vault 写根，T 不获得；allowWrite=false → S 也不获得/被撤销；心跳过期或 S 切换到 T → 撤销 S，且只有 T 在 allowWrite=true 时获得；上下文文本不含 `写入授权`、`已获`、`可写` 等宣告。"
+      tolerance: "按会话的授权成员资格精确相等；撤销后计数为 0；提示词禁止子串出现次数为 0。"
+      window: "连接同步后、1 秒轮询校验后。"
+      preconditions: "使用真实桥接宿主的授权回调替身仅记录 grant/dispose；不实际调用文件写入权限。"
+    nfr: null
+    question_refs: []
+  - id: INT-007
+    statement: "即使自动关联关闭，DSH 输入 @ 时候选仍把 Obsidian 当前笔记排在第一位并标记「推荐 · 当前笔记」/「Recommended · Current note」；选中后插入当前笔记的精确 @\"绝对路径\" 原生文件引用。"
+    kind: outcome
+    priority: P1
+    status: confirmed
+    source:
+      refs: [SRC-001, SRC-003]
+      locator: "README.md L178、L32；docs/v3.3.2-桥接按需注入与提示词精简设计文档.md §2.2.1（L40-L43）"
+      quote: "关闭自动关联后，在 DSH 输入 `@` 时候选列表仍默认把 Obsidian 当前笔记排在第一位并标记「推荐 · 当前笔记」，选中即插入精确文件引用。"
+    confirmation:
+      by: "用户（本次会话项目负责人）"
+      at: "2026-12-17T11:16:35+08:00"
+      basis: "H1 确认：用户以 '确认，按此范围与优先级封存' 批准 v1 基线；依据为 README 与已批准设计文档。"
+    applicability: "桥接开启、自动关联关闭、当前笔记已知；原生 @ 候选源与客户端半均加载。"
+    oracle:
+      observable: "桥接下发给 DSH 页面的 vault state 载荷、@ 候选排序与标签、选中后的插入文本。"
+      expected: "autoAssoc/attach=false 时载荷仍含 active 当前笔记；空查询时 active 排在所有其它候选之前（score 0）；标签为「推荐 · 当前笔记」/「Recommended · Current note」；选中后得到精确的 `@\"<绝对路径>\"`。"
+      tolerance: "排序第一位；标签字符串精确相等；插入路径精确相等。"
+      window: "DSH 输入 @ 且桥接有效时。"
+      preconditions: "桥接启用；自动关联关闭；当前笔记已知且 Vault 内存在。"
+    nfr: null
+    question_refs: []
+  - id: INT-008
+    statement: "README 中英文「主要设置 / Key settings」表里「自动关联当前笔记 / Auto-associate current note」的默认值单元格与实际已批准的 v3.3.4 默认关闭一致，不说成默认开启。"
+    kind: data
+    priority: P1
+    status: confirmed
+    source:
+      refs: [SRC-001, SRC-002]
+      locator: "README.md L57、L82、L203、L228；docs/v3.3.4-自动关联默认关闭.md L7、L24"
+      quote: "Auto-associate current note | on …；自动关联当前笔记 | 开 …；DEFAULT_SETTINGS.activeFileContext 改为 false。"
+    confirmation:
+      by: "用户（本次会话项目负责人）"
+      at: "2026-12-17T11:16:35+08:00"
+      basis: "H1 确认：用户选择 Q-001 方案 A，并以 '确认，按此范围与优先级封存' 批准 v1 基线；INT-008 按 v3.3.4 默认关闭判 README 文档缺陷。"
+    applicability: "README 的中英文设置表（当前同一文件 L82、L228）；实际默认值以 SRC-002 / Q-001 裁决为准。"
+    oracle:
+      observable: "README.md 第 82 行与第 228 行「自动关联当前笔记 / Auto-associate current note」行的默认值列（第 2 列）。"
+      expected: "两行默认值列为 `off`（英文表）与 `关`（中文表），或与「默认关闭」等价的明确表述；不得为 `on`/`开`。"
+      tolerance: "字符串精确匹配允许的大小写与首尾空白归一；不接受 `on`/`开`。"
+      window: "当前仓库 HEAD 的 README.md。"
+      preconditions: "Q-001 裁定以 v3.3.4 设计为准。"
+    nfr: null
+    question_refs: [Q-001]
+questions:
+  - id: Q-001
+    intent_refs: [INT-001, INT-002, INT-008]
+    kind: conflict
+    question: "README 的「主要设置 / Key settings」表（L82、L228）把自动关联当前笔记的默认值写成 on/开，而 v3.3.4 设计文档（L7、L24）写默认关闭。验收断言以哪一个为准？"
+    interpretations:
+      - label: "A"
+        example: "以更新更具体的 v3.3.4 设计为准：新装 activeFileContext=false，旧数据首次加载关闭一次；README 两行默认值视为待修文档缺陷（INT-008 失败）。"
+        consequence: "INT-001/002 的 oracle 按 v3.3.4；INT-008 仍为 P1，当前 README 判 violated，release 门受影响而 merge 门不受影响。"
+      - label: "B"
+        example: "以 README 为准：新装默认应为 on/开，旧数据迁移不能强制关闭；当前默认 false 视为产品缺陷。"
+        consequence: "INT-001/002 的 oracle 反转为默认开启并保留用户旧值；INT-008 删除或同样改判。"
+      - label: "C"
+        example: "把默认值与 README 一致性问题移出本次验收范围，只测其余按需/隔离行为。"
+        consequence: "移除 INT-001、INT-002、INT-008 的阻断断言，另行报告文档与实现不一致。"
+    priority: P0
+    owner: "用户（项目负责人）"
+    status: answered
+    answer: "A"
+    answered_by: "用户（本次会话项目负责人）"
+    answered_at: "2026-12-17T11:16:35+08:00"
+    decision_refs: [D-001]
+decisions:
+  - id: D-001
+    question_refs: [Q-001]
+    decision: "以 v3.3.4 设计为准：全新安装 activeFileContext 默认 false；旧数据无迁移标记首次加载关闭一次并写入标记；此后尊重用户手动开启。README 中英文设置表两行默认值 on/开 视为待修文档缺陷，按 INT-008（P1）验收。"
+    decided_by: "用户（本次会话项目负责人）"
+    decided_at: "2026-12-17T11:16:35+08:00"
+    basis: "H1 基线确认问答：用户选择 A 并确认按此范围与优先级封存。"
+    affected_intents: [INT-001, INT-002, INT-008]

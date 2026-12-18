@@ -1,0 +1,42 @@
+{
+  "baseline": {
+    "approved_at": "2026-12-17T11:16:35+08:00",
+    "approved_by": "用户（本次会话项目负责人）",
+    "basis": "H1：用户选择 Q-001 方案 A，并确认按此范围与优先级封存 v1 基线（2026-12-17 11:16:35 +08:00）",
+    "file": "intent-baseline.yaml",
+    "sha256": "0fdf8dd1ec6de946bae0df083aad1a22b696974f88d1c4beb4fdbbb6d554949b",
+    "version": 1
+  },
+  "change_id": "20261217-current-note",
+  "history": [
+    {
+      "approved_at": "2026-12-17T11:16:35+08:00",
+      "approved_by": "用户（本次会话项目负责人）",
+      "basis": "H1：用户选择 Q-001 方案 A，并确认按此范围与优先级封存 v1 基线（2026-12-17 11:16:35 +08:00）",
+      "file": "intent-baseline.yaml",
+      "sha256": "0fdf8dd1ec6de946bae0df083aad1a22b696974f88d1c4beb4fdbbb6d554949b",
+      "stage": "baseline",
+      "version": 1
+    },
+    {
+      "approved_at": "2026-12-17T11:19:09+08:00",
+      "approved_by": "用户（本次会话项目负责人）",
+      "baseline_version": 1,
+      "basis": "H2：用户确认封存 test-design v1 并开始测试（8 条 AC、6 个 P0 误读与隔离变体反查；工具 Vitest 2.1.9 / Node 26.15.0）",
+      "file": "test-design.yaml",
+      "sha256": "19efb5248d5752a898091b5403ae35fe1966b2e6dc6dcf6029c39ecc0fe630eb",
+      "stage": "test_design",
+      "version": 1
+    }
+  ],
+  "schema_version": 1,
+  "test_design": {
+    "approved_at": "2026-12-17T11:19:09+08:00",
+    "approved_by": "用户（本次会话项目负责人）",
+    "baseline_version": 1,
+    "basis": "H2：用户确认封存 test-design v1 并开始测试（8 条 AC、6 个 P0 误读与隔离变体反查；工具 Vitest 2.1.9 / Node 26.15.0）",
+    "file": "test-design.yaml",
+    "sha256": "19efb5248d5752a898091b5403ae35fe1966b2e6dc6dcf6029c39ecc0fe630eb",
+    "version": 1
+  }
+}

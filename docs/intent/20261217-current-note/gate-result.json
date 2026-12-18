@@ -1,0 +1,146 @@
+{
+  "baseline_version": 1,
+  "change_id": "20261217-current-note",
+  "design_version": 1,
+  "evidence_sha256": "449408161aba8ee34cf40b0585e3acef2ca6d5d05f9c6a76143de25a0262a927",
+  "gates": {
+    "merge": {
+      "applicable_intent_ids": [
+        "INT-001",
+        "INT-002",
+        "INT-003",
+        "INT-004",
+        "INT-005",
+        "INT-006"
+      ],
+      "unverified_intent_ids": [],
+      "verdict": "PASS",
+      "violated_intent_ids": [],
+      "waived_intent_ids": []
+    },
+    "release": {
+      "applicable_intent_ids": [
+        "INT-001",
+        "INT-002",
+        "INT-003",
+        "INT-004",
+        "INT-005",
+        "INT-006",
+        "INT-007",
+        "INT-008"
+      ],
+      "unverified_intent_ids": [],
+      "verdict": "PASS",
+      "violated_intent_ids": [],
+      "waived_intent_ids": []
+    }
+  },
+  "intents": [
+    {
+      "applies_to": [
+        "merge",
+        "release"
+      ],
+      "intent_id": "INT-001",
+      "priority": "P0",
+      "reasons": [],
+      "status": "verified",
+      "test_ids": [
+        "AC-001"
+      ]
+    },
+    {
+      "applies_to": [
+        "merge",
+        "release"
+      ],
+      "intent_id": "INT-002",
+      "priority": "P0",
+      "reasons": [],
+      "status": "verified",
+      "test_ids": [
+        "AC-002"
+      ]
+    },
+    {
+      "applies_to": [
+        "merge",
+        "release"
+      ],
+      "intent_id": "INT-003",
+      "priority": "P0",
+      "reasons": [],
+      "status": "verified",
+      "test_ids": [
+        "AC-003"
+      ]
+    },
+    {
+      "applies_to": [
+        "merge",
+        "release"
+      ],
+      "intent_id": "INT-004",
+      "priority": "P0",
+      "reasons": [],
+      "status": "verified",
+      "test_ids": [
+        "AC-004"
+      ]
+    },
+    {
+      "applies_to": [
+        "merge",
+        "release"
+      ],
+      "intent_id": "INT-005",
+      "priority": "P0",
+      "reasons": [],
+      "status": "verified",
+      "test_ids": [
+        "AC-005"
+      ]
+    },
+    {
+      "applies_to": [
+        "merge",
+        "release"
+      ],
+      "intent_id": "INT-006",
+      "priority": "P0",
+      "reasons": [],
+      "status": "verified",
+      "test_ids": [
+        "AC-006"
+      ]
+    },
+    {
+      "applies_to": [
+        "release"
+      ],
+      "intent_id": "INT-007",
+      "priority": "P1",
+      "reasons": [],
+      "status": "verified",
+      "test_ids": [
+        "AC-007"
+      ]
+    },
+    {
+      "applies_to": [
+        "release"
+      ],
+      "intent_id": "INT-008",
+      "priority": "P1",
+      "reasons": [],
+      "status": "verified",
+      "test_ids": [
+        "AC-008"
+      ]
+    }
+  ],
+  "policy": "vibe-codeing-software-testing-v0.1-default",
+  "schema_version": 1,
+  "waivers": [],
+  "waivers_sha256": null
+}

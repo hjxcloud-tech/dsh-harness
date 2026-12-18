@@ -16,6 +16,7 @@
  *     G. 取消框选（空串清除）同样走模型层，且把标记清干净
  *     H. 原生 @ 源：客户端半注册 inputTriggers.registerSource(obsidian) → 父页下发 dsh-vault-state →
  *        输入 @ 出现「Obsidian」组/当前笔记/已打开笔记 → 输入关键词搜索未打开的全库笔记 → 选中插入文件 chip
+ *        H6-H8（v3.3.5）：@ 后空格转为带引号的 @\" 查询；继续输入含空格/多词的文档名仍能命中并插入。
  *
  * 踩过的四个坑（复现时别再走一遍）：
  *   ① `dsh web` 根路径**必须带 `?token=`**，否则 404；`/api/*` 要 `authorization: Bearer <token>`。
@@ -215,6 +216,7 @@ async function main() {
       { path: 'D:\\Software\\Obsidian\\README.md', relPath: 'README.md', title: 'README', basename: 'README' },
       { path: 'D:\\Software\\Obsidian\\07 coding project\\dsh-obsidian\\README.md', relPath: '07 coding project/dsh-obsidian/README.md', title: 'README', basename: 'README' },
       { path: 'D:\\Software\\Obsidian\\07 coding project\\dsh-obsidian\\docs\\active-file-and-at-design.md', relPath: '07 coding project/dsh-obsidian/docs/active-file-and-at-design.md', title: 'active-file-and-at-design', basename: 'active-file-and-at-design' },
+      { path: 'D:\\Software\\Obsidian\\07 coding project\\dsh-obsidian\\docs\\珠海弈源科技投资建议书 1217.md', relPath: '07 coding project/dsh-obsidian/docs/珠海弈源科技投资建议书 1217.md', title: '珠海弈源科技投资建议书 1217', basename: '珠海弈源科技投资建议书 1217' },
     ],
     defaults: { attach: true, allowWrite: true },
     updatedAt: Date.now(),
@@ -460,6 +462,40 @@ window.__e2eFill = function (text) {
     check('H5', '选中候选后 composer 出现 Obsidian 文件 mention/chip', picked.hasTarget === true, pickedRaw)
   } else {
     check('H5', '选中候选后 composer 出现 Obsidian 文件 mention/chip', false, 'H4 未命中，跳过选中')
+  }
+
+  // ── H6-H8（v3.3.5）：@ 后按空格 → 引号 token；含空格的文档名仍能推荐并选中 ──
+  await inFrame(`try{window.__DSH_BRIDGE_SET_DRAFT__('')}catch(_){}`)
+  await sleep(500)
+  await inFrame(`(function(){try{var el=document.querySelector('[contenteditable="true"]'); if(el) el.focus()}catch(_){}})()`)
+  await cmd('Input.insertText', { text: '@' })
+  await sleep(1200)
+  await cmd('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 })
+  await cmd('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 })
+  await sleep(1000)
+  const spaceRaw = await inFrame(`(function(){try{var el=document.querySelector('[contenteditable="true"]'); var t=(el&&el.innerText)||''; var m=document.querySelector('[data-trigger-menu]'); return JSON.stringify({text:t, hasAtQuote:t.indexOf('@"')>=0, menuOpen:!!m, hasObsidian:(document.body.innerText||'').indexOf('Obsidian')>=0})}catch(e){return JSON.stringify({err:String(e)})}})()`)
+  let spaced = {}; try { spaced = JSON.parse(spaceRaw) } catch { /* 保持空 */ }
+  step(`space after @=${spaceRaw}`)
+  check('H6', '@ 后按空格不关闭菜单：草稿进入带引号 token，Obsidian 组仍可见',
+    spaced.hasAtQuote === true && spaced.menuOpen === true && spaced.hasObsidian === true, spaceRaw)
+
+  await cmd('Input.insertText', { text: '珠海 投资' })
+  await sleep(1600)
+  const spacedMenuRaw = await inFrame(`(function(){try{var t=document.body.innerText||''; return JSON.stringify({hasTarget:t.indexOf('珠海弈源科技投资建议书 1217')>=0, hasObsidian:t.indexOf('Obsidian')>=0, text:t.slice(-1400)})}catch(e){return JSON.stringify({err:String(e)})}})()`)
+  let spacedMenu = {}; try { spacedMenu = JSON.parse(spacedMenuRaw) } catch { /* 保持空 */ }
+  step(`spaced query menu=${spacedMenuRaw}`)
+  check('H7', '空格后的多词/含空格文档名仍能推荐未打开的全库笔记',
+    spacedMenu.hasTarget === true && spacedMenu.hasObsidian === true, String(spacedMenuRaw).slice(0, 700))
+  if (spacedMenu.hasTarget === true) {
+    await cmd('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 })
+    await cmd('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 })
+    await sleep(1500)
+    const spacedPickRaw = await inFrame(`(function(){try{var el=document.querySelector('[contenteditable="true"]'); var t=(el&&el.innerText)||''; return JSON.stringify({text:t, hasTarget:t.indexOf('珠海弈源科技投资建议书 1217')>=0})}catch(e){return JSON.stringify({err:String(e)})}})()`)
+    let spacedPick = {}; try { spacedPick = JSON.parse(spacedPickRaw) } catch { /* 保持空 */ }
+    step(`spaced picked=${spacedPickRaw}`)
+    check('H8', '空格路径选中候选后 composer 出现对应文件 mention/chip', spacedPick.hasTarget === true, spacedPickRaw)
+  } else {
+    check('H8', '空格路径选中候选后 composer 出现对应文件 mention/chip', false, 'H7 未命中，跳过选中')
   }
 
   try { ws.close() } catch { /* 已关闭 */ }

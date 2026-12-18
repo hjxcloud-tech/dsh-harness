@@ -7,11 +7,12 @@
  * 本模块是纯函数 + 窄文件操作，便于单测；`bridge.ts` 保持单一写入职责。
  */
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- Node builtin APIs (fs/path) are fully typed by the local tsconfig; the review scanner runs without Node type declarations and flags them as any. */
-import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   BRIDGE_ENTRY_ID,
   BRIDGE_FILENAME,
+  BRIDGE_PACKAGE_NAME,
   bridgeClientPath,
   bridgeModulePath,
   bridgePackageDir,
@@ -19,6 +20,7 @@ import {
   dshHomeDir,
   dshProfileDir,
 } from './bridge'
+import { inspectBridgeLink, type BridgeLinkState } from './bridge-link'
 import { bridgeStateFile } from './bridge-state-dir'
 
 /** 当前桥接落盘位置（设置页说明弹窗与实际摘除共用同一事实源）。 */
@@ -42,6 +44,13 @@ export interface BridgeInstallPaths {
   injectLogPath: string
   /** 生效的桥接形态（由文件/链接是否存在推断，不读取设置）。 */
   installed: boolean
+  /** 补丁条目 name 的形态（package=裸包名；path=file:// 路径；none=没有桥接条目）。 */
+  patchMode: 'package' | 'path' | 'none'
+  /** 实际生效形态：仅当补丁为裸包名且 node_modules 链接健康解析到规范包目录时为 package。 */
+  actualMode: 'package' | 'path' | 'none'
+  /** node_modules 链接的真实磁盘形态（健康/断链/旧副本/外链/占用/缺失/错误）。 */
+  linkState: BridgeLinkState
+  /** 仅当补丁与真实链接同时满足 package 形态时为 true。 */
   packageMode: boolean
 }
 
@@ -53,13 +62,20 @@ export function bridgeInstallPaths(home: string = dshHomeDir(), profile: string 
   const modulePath = bridgeModulePath(profileDir)
   const linkPath = bridgePackageLinkPath(profileDir)
   const patchPath = join(profileDir, 'cordis.patch.yml')
-  const packageMode = linkPointsTo(linkPath, packageDir)
+  const link = inspectBridgeLink(packageDir, linkPath)
+  let patchText = ''
   let installed = false
   try {
-    installed = existsSync(modulePath) && existsSync(patchPath) && readFileSync(patchPath, 'utf8').includes(BRIDGE_ENTRY_ID)
+    patchText = existsSync(patchPath) ? readFileSync(patchPath, 'utf8') : ''
+    installed = existsSync(modulePath) && existsSync(patchPath) && patchText.includes(BRIDGE_ENTRY_ID)
   } catch {
     installed = false
   }
+  const entryName = patchEntryName(patchText)
+  const patchMode: BridgeInstallPaths['patchMode'] =
+    entryName === BRIDGE_PACKAGE_NAME ? 'package' : entryName === null ? 'none' : 'path'
+  const packageMode = link.packageMode && patchMode === 'package'
+  const actualMode: BridgeInstallPaths['actualMode'] = packageMode ? 'package' : patchMode === 'path' ? 'path' : 'none'
   return {
     home,
     profile: p,
@@ -75,23 +91,19 @@ export function bridgeInstallPaths(home: string = dshHomeDir(), profile: string 
     ledgerPath: bridgeStateFile(home, p, 'inject-ledger.json'),
     injectLogPath: bridgeStateFile(home, p, 'inject-log.jsonl'),
     installed,
+    patchMode,
+    actualMode,
+    linkState: link.state,
     packageMode,
   }
 }
 
-/** 链接是否存在且解析到我们的桥接包（只认本插件建的链接，不碰别的包）。 */
-function linkPointsTo(linkPath: string, packageDir: string): boolean {
-  try {
-    if (!existsSync(linkPath)) return false
-    if (!lstatSync(linkPath).isSymbolicLink()) return false
-    return normalizeCase(realpathSync(linkPath)) === normalizeCase(realpathSync(packageDir))
-  } catch {
-    return false
-  }
-}
-
-function normalizeCase(p: string): string {
-  return process.platform === 'win32' ? p.toLowerCase() : p
+/** 取桥接补丁条目的 name（与 writeBridgeFiles 的块式输出兼容；找不到返回 null）。 */
+function patchEntryName(content: string): string | null {
+  const index = content.search(/id:\s*["']?dsh-obsidian-bridge["']?/)
+  if (index < 0) return null
+  const match = /name:\s*["']?([^\s"']+)["']?/.exec(content.slice(index, index + 400))
+  return match === null ? null : match[1] ?? null
 }
 
 /**
@@ -237,7 +249,7 @@ export function removeBridgeInstall(home: string = dshHomeDir(), profile: string
     error = err instanceof Error ? err.message : String(err)
   }
   try {
-    if (linkPointsTo(paths.linkPath, paths.packageDir)) {
+    if (paths.linkState === 'healthy' || paths.linkState === 'broken-own-link') {
       rmSync(paths.linkPath, { recursive: true, force: true })
       removedLink = true
       changed = true

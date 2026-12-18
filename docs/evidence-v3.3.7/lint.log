@@ -1,0 +1,4 @@
+
+> dsh-obsidian-plugin@3.3.7 lint
+> node node_modules/eslint/bin/eslint.js .
+

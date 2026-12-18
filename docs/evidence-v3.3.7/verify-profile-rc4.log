@@ -1,0 +1,85 @@
+[sandbox] home=C:\Users\Lenovo\AppData\Local\Temp\dsh-profile-sandbox-uXjrYC
+[sandbox] bin=C:\Users\Lenovo\AppData\Local\Temp\dsh-030rc4-tree\node_modules\@deepseek-ai\dsh\lib\bin.js
+[sandbox] 既有 3080 占用者=21880
+
+--- S1 纯函数（profile 归一 / 命令生成 / 端口裁决 / 受管注册表）---
+PASS  S1.1 normalizeProfile 白名单：合法名保留，非法名退回 web — 4 合法 / 9 非法
+PASS  S1.2 profileStartupCommand：web 逐字沿用旧命令，非 web 走主程序 --profile 形态 — web="dsh web --port {port} --no-open" / custom="dsh --profile sbx1 --port {port} --no-open"
+PASS  S1.3 repoStartupTail：源码形态尾段随 profile 变形 — web="web --port {port}" / custom="--profile sbx1 --port {port}"
+PASS  S1.4 renderCommand：{port} 全量替换后首段为命令 — --profile sbx1 --port 3457 --no-open
+PASS  S1.5 portOwnerVerdict 决策表三态 + pid 复用 — kill/external/ignore 五例全中
+PASS  S1.6 ancestorChain：正常上溯 + 环保护 + 起点不在表 — 链/环/缺失 三态通过
+PASS  S1.7 受管注册表：写入→按端口读取→注销→死 pid 自动清理 — 登记/清理/注销通过（坏 JSON 与缺文件按空表处理）
+PASS  S1.8 DSH_CMD_RE：只认官方身份（v2.6.1 收紧），第三方 dsh 包与无关进程不命中 — 官方 5 形态命中 / 第三方与无关 4 形态不命中 / 进程过滤排自身
+
+--- S2 ensureProfile 代建（真跑 dsh CLI）+ 桥接按 profile 落盘 ---
+PASS  S2.1 ensureProfile("web") → exists（内置模板不代建） — ok
+PASS  S2.2 ensureProfile("sbx1") → created，且只建不 boot（无服务残留） — 新建 sbx1（cordis.patch.yml,cordis.yml,package.json,pnpm-workspace.yaml）
+PASS  S2.3 ensureProfile 幂等：二次调用 → exists — ok
+PASS  S2.4 内置模板名（headless）被插件层拦下：failed + 可读提示，且不建目录、不外呼 CLI — 「headless」是 DSH 内置配置档，不能用作自定义 Profile，请换一个名字（如 test）。
+PASS  S2.4b pickErrorLine：DSH 未捕获异常版式取到第 5 行人话句（真机取证版式） — dsh: profile "headless" is shipped and cannot be a custom profile target; omit -
+PASS  S2.5 非法名的防线定位：DSH CLI 不设防（实测会建目录），拦截与归一都在插件层 — CLI 放行「Bad」已取证；插件层归一 bad／内置名打回 web／保留名判定正确
+PASS  S2.6 writeBridgeFiles(profile=sbx1)：桥接包落在 sbx1 目录，补丁条目指向自身 — mod=<home>\profiles\sbx1\dsh-obsidian-bridge\index.mjs；条目只指本 profile，含上传双路径
+PASS  S2.7 writeBridgeFiles 哈希保险：内容一致不重写（旧 bundle 覆盖防护），手改则按真源复原 — 一致→零写入；手改→复原 + 备份
+PASS  S2.8 isBridgeInstalled 按 profile 判定（sbx1 真 / 未装 profile 假） — ok
+PASS  S2.9 桥接包语法有效（node --check） — index.mjs 语法通过
+
+--- S3 双 profile 实例共存（真跑两个 dsh 服务，含 token 隔离与补丁归属）---
+[boot] sbx1@3401（外部实例形态：直跑 node，不登记受管） …
+[boot] sbx2@3402（受管实例形态：cmd.exe /d /s /c dsh …） …
+PASS  S3.1 两实例均就绪并各自打印认证 URL — sbx1=3401 / sbx2=3402
+PASS  S3.2 面板路径：GET /?token&ob=1 → 200 且注入桥接脚本（自定义 profile 也吃到补丁层） — 两实例 200 + 桥接已注入
+PASS  S3.3 v2.6.0 上传补丁随 profile 启动生效（Worker 补 token + 官方钩子） — 上传三要素齐备
+PASS  S3.4 补丁归属隔离：sbx2 独有标记只出现在 sbx2 页面（各 profile 读自己的桥接包） — mark∈sbx2 ∧ mark∉sbx1 ∧ sbx1 原样
+PASS  S3.5 认证围栏：裸 GET / → 401；跨 profile token 不通用 — bare=401 cross=401/401
+PASS  S3.6 双服务互不干扰：两端口同时 200（共存不抢占） — 两实例同时在线
+PASS  S3.7 probeBridgeInjected 对真 DSH 生效（启动适配自检的页面级判据，不只看磁盘文件） — injected / unauthorized / unreachable 三态全中
+PASS  S3.8 适配判定表与插件源码一致（区间、优先级；v2.8.4 起无冷却台账） — 区间/等级/优先级 + 弹窗符号零残留 全中
+
+--- S4 端口裁决（外部 DSH 绝不杀 / 受管可杀 / 无关不动）---
+PASS  S4.1 外部 DSH 占用（sbx1，未登记受管）→ 判 external 且进程存活 — external ∧ pid 20448 存活 ∧ 页面 200
+PASS  S4.2 受管实例（sbx2，登记 cmd.exe 树根）→ 判 killed、整树退出、端口释放、条目收敛 — killed ∧ 端口释放 ∧ 无孤儿 ∧ 条目注销
+PASS  S4.3 杀受管后外部实例仍健康（作用域重启的共存底线） — sbx1 依旧 200
+PASS  S4.4 无关进程占用端口 → 不判 external 也不杀（ignore） — owner=14120 存活 ∧ verdict=free
+PASS  S4.5 pid 复用防御：注册表指向**无关活进程**（命令行不含 DSH）→ 返回 0 且不杀 — killed=0（存活但命令行不匹配 → 跳过）
+PASS  S4.5b 绝不自杀防御：注册表指向**当前进程自身**→ 跳过（哪怕命令行里带着 DSH 路径） — killed=0 ∧ 自身存活（非自身守卫生效）
+PASS  S4.6 空闲端口 → acquirePort 判 free — ok
+PASS  S4.7 沙盒全程未波及既有 web@3080 实例（共存底线的外证） — pid 21880 存活 ∧ HTTP 401
+
+===== 汇总 =====
+PASS  S1.1 normalizeProfile 白名单：合法名保留，非法名退回 web — 4 合法 / 9 非法
+PASS  S1.2 profileStartupCommand：web 逐字沿用旧命令，非 web 走主程序 --profile 形态 — web="dsh web --port {port} --no-open" / custom="dsh --profile sbx1 --port {port} --no-open"
+PASS  S1.3 repoStartupTail：源码形态尾段随 profile 变形 — web="web --port {port}" / custom="--profile sbx1 --port {port}"
+PASS  S1.4 renderCommand：{port} 全量替换后首段为命令 — --profile sbx1 --port 3457 --no-open
+PASS  S1.5 portOwnerVerdict 决策表三态 + pid 复用 — kill/external/ignore 五例全中
+PASS  S1.6 ancestorChain：正常上溯 + 环保护 + 起点不在表 — 链/环/缺失 三态通过
+PASS  S1.7 受管注册表：写入→按端口读取→注销→死 pid 自动清理 — 登记/清理/注销通过（坏 JSON 与缺文件按空表处理）
+PASS  S1.8 DSH_CMD_RE：只认官方身份（v2.6.1 收紧），第三方 dsh 包与无关进程不命中 — 官方 5 形态命中 / 第三方与无关 4 形态不命中 / 进程过滤排自身
+PASS  S2.1 ensureProfile("web") → exists（内置模板不代建） — ok
+PASS  S2.2 ensureProfile("sbx1") → created，且只建不 boot（无服务残留） — 新建 sbx1（cordis.patch.yml,cordis.yml,package.json,pnpm-workspace.yaml）
+PASS  S2.3 ensureProfile 幂等：二次调用 → exists — ok
+PASS  S2.4 内置模板名（headless）被插件层拦下：failed + 可读提示，且不建目录、不外呼 CLI — 「headless」是 DSH 内置配置档，不能用作自定义 Profile，请换一个名字（如 test）。
+PASS  S2.4b pickErrorLine：DSH 未捕获异常版式取到第 5 行人话句（真机取证版式） — dsh: profile "headless" is shipped and cannot be a custom profile target; omit -
+PASS  S2.5 非法名的防线定位：DSH CLI 不设防（实测会建目录），拦截与归一都在插件层 — CLI 放行「Bad」已取证；插件层归一 bad／内置名打回 web／保留名判定正确
+PASS  S2.6 writeBridgeFiles(profile=sbx1)：桥接包落在 sbx1 目录，补丁条目指向自身 — mod=<home>\profiles\sbx1\dsh-obsidian-bridge\index.mjs；条目只指本 profile，含上传双路径
+PASS  S2.7 writeBridgeFiles 哈希保险：内容一致不重写（旧 bundle 覆盖防护），手改则按真源复原 — 一致→零写入；手改→复原 + 备份
+PASS  S2.8 isBridgeInstalled 按 profile 判定（sbx1 真 / 未装 profile 假） — ok
+PASS  S2.9 桥接包语法有效（node --check） — index.mjs 语法通过
+PASS  S3.1 两实例均就绪并各自打印认证 URL — sbx1=3401 / sbx2=3402
+PASS  S3.2 面板路径：GET /?token&ob=1 → 200 且注入桥接脚本（自定义 profile 也吃到补丁层） — 两实例 200 + 桥接已注入
+PASS  S3.3 v2.6.0 上传补丁随 profile 启动生效（Worker 补 token + 官方钩子） — 上传三要素齐备
+PASS  S3.4 补丁归属隔离：sbx2 独有标记只出现在 sbx2 页面（各 profile 读自己的桥接包） — mark∈sbx2 ∧ mark∉sbx1 ∧ sbx1 原样
+PASS  S3.5 认证围栏：裸 GET / → 401；跨 profile token 不通用 — bare=401 cross=401/401
+PASS  S3.6 双服务互不干扰：两端口同时 200（共存不抢占） — 两实例同时在线
+PASS  S3.7 probeBridgeInjected 对真 DSH 生效（启动适配自检的页面级判据，不只看磁盘文件） — injected / unauthorized / unreachable 三态全中
+PASS  S3.8 适配判定表与插件源码一致（区间、优先级；v2.8.4 起无冷却台账） — 区间/等级/优先级 + 弹窗符号零残留 全中
+PASS  S4.1 外部 DSH 占用（sbx1，未登记受管）→ 判 external 且进程存活 — external ∧ pid 20448 存活 ∧ 页面 200
+PASS  S4.2 受管实例（sbx2，登记 cmd.exe 树根）→ 判 killed、整树退出、端口释放、条目收敛 — killed ∧ 端口释放 ∧ 无孤儿 ∧ 条目注销
+PASS  S4.3 杀受管后外部实例仍健康（作用域重启的共存底线） — sbx1 依旧 200
+PASS  S4.4 无关进程占用端口 → 不判 external 也不杀（ignore） — owner=14120 存活 ∧ verdict=free
+PASS  S4.5 pid 复用防御：注册表指向**无关活进程**（命令行不含 DSH）→ 返回 0 且不杀 — killed=0（存活但命令行不匹配 → 跳过）
+PASS  S4.5b 绝不自杀防御：注册表指向**当前进程自身**→ 跳过（哪怕命令行里带着 DSH 路径） — killed=0 ∧ 自身存活（非自身守卫生效）
+PASS  S4.6 空闲端口 → acquirePort 判 free — ok
+PASS  S4.7 沙盒全程未波及既有 web@3080 实例（共存底线的外证） — pid 21880 存活 ∧ HTTP 401
+
+34/34 PASS

@@ -1,0 +1,40 @@
+# variant AC-001 for M-001
+# mutation: 把 DEFAULT_SETTINGS.activeFileContext 由 false 改回 true（沿用旧默认开启）。
+# command (cwd = isolated copy): node node_modules/vitest/vitest.mjs run tests/intent-current-note.test.ts -t AC-001 --testTimeout 30000 --pool=threads --reporter=verbose
+# exit_code: 1
+
+
+ RUN  v2.1.9 C:/Users/Lenovo/AppData/Local/Temp/dsh-intent-variants-Hj2D6y/AC-001
+
+ × tests/intent-current-note.test.ts > intent 20261217-current-note (baseline v1 / design v1) > AC-001 全新安装 activeFileContext 默认关闭
+   → expected true to be false // Object.is equality
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 7 skipped (8)
+   Start at  11:27:49
+   Duration  4.60s (transform 3.29s, setup 38ms, collect 3.68s, tests 33ms, environment 1ms, prepare 385ms)
+
+
+--- STDERR ---
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/intent-current-note.test.ts > intent 20261217-current-note (baseline v1 / design v1) > AC-001 全新安装 activeFileContext 默认关闭
+AssertionError: expected true to be false // Object.is equality
+
+- Expected
++ Received
+
+- false
++ true
+
+ ❯ tests/intent-current-note.test.ts:249:42
+    247|     const p = makeSettingsPlugin(async () => undefined, async () => {})
+    248|     await p.loadSettings()
+    249|     expect(p.settings.activeFileContext).toBe(false)
+       |                                          ^
+    250|     expect(p.settings.activeFileContextMigratedOff).toBe(true)
+    251|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+

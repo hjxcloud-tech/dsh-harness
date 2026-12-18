@@ -1,0 +1,109 @@
+schema_version: 1
+change_id: "20261217-current-note"
+
+# test-the-test：在隔离副本注入误读对应的错误实现后，同一 AC 测试必须断言失败。
+# variant_result: fail = 测试抓住了误读（期望）；pass = 没抓住；not_run = 未验证。
+discrimination:
+  - test_id: AC-001
+    misread_id: M-001
+    variant: "隔离副本把 settings.ts 的 activeFileContext: false 改回 true（沿用旧默认开启）。"
+    variant_result: fail
+    evidence_ref: "evidence/variant-AC-001.log"
+    note: "AC-001 在 expect(p.settings.activeFileContext).toBe(false) 断言失败：expected true to be false；其余 7 条被 -t 过滤跳过。"
+  - test_id: AC-002
+    misread_id: M-002
+    variant: "隔离副本把迁移条件改成 data !== undefined（每次加载都强制关闭，不再只做一次）。"
+    variant_result: fail
+    evidence_ref: "evidence/variant-AC-002.log"
+    note: "用户手动重新开启后再次加载被关掉，AC-002 在 expect(second.settings.activeFileContext).toBe(true) 处失败：expected false to be true。"
+  - test_id: AC-003
+    misread_id: M-003
+    variant: "隔离副本把旧版多行上下文加回 bridgeActiveNoteText 返回值：追加换行、Vault 相对路径与写入授权宣告。"
+    variant_result: fail
+    evidence_ref: "evidence/variant-AC-003.log"
+    note: "AC-003 在 expect(text.split('\\n')).toHaveLength(1) 断言失败：length 1 but got 2。"
+  - test_id: AC-004
+    misread_id: M-004
+    variant: "隔离副本让 bridgeActiveNoteText 的 autoAssoc=false 守卫恒不生效（关闭后仍返回常驻上下文）。"
+    variant_result: fail
+    evidence_ref: "evidence/variant-AC-004.log"
+    note: "AC-004 在首个 expect(ctx.text(...)).toBe('') 断言失败：实际返回 '[Obsidian 当前笔记] …'。"
+  - test_id: AC-005
+    misread_id: M-005
+    variant: "隔离副本把宿主半 BRIDGE_LIVE_TTL_MS 从 10000 改为 60000（忽略 10 秒过期）。"
+    variant_result: fail
+    evidence_ref: "evidence/variant-AC-005.log"
+    note: "10001ms 的过期心跳仍返回上下文，AC-005 在过期后 expect(...).toBe('') 断言失败：实际返回 '[Obsidian 当前笔记] …'。"
+  - test_id: AC-006
+    misread_id: M-006
+    variant: "隔离副本把写授权绑定到自动关联：applyGrant 在 autoAssoc === false 时直接拒绝注册可写根。"
+    variant_result: fail
+    evidence_ref: "evidence/variant-AC-006.log"
+    note: "AC-006 在 expect(t.register).toHaveBeenCalledTimes(1) 断言失败：expected spy to be called 1 times, but got 0 times。"
+
+# 当前目标实现上的运行结果。所有结果来自 2026-12-17 14:12:39 +08:00 的同一次验收执行（v3.3.5 工作树）。
+results:
+  - test_id: AC-001
+    status: pass
+    command: "node node_modules/vitest/vitest.mjs run tests/intent-current-note.test.ts --testTimeout 30000 --pool=threads --reporter=verbose"
+    code_revision: "git:e1b42eb + 2026-12-17 v3.3.5 未提交工作树改动"
+    executed_at: "2026-12-17T14:12:39+08:00"
+    evidence_ref: "evidence/ac-run-v335.log"
+    baseline_version: 1
+    design_version: 1
+  - test_id: AC-002
+    status: pass
+    command: "node node_modules/vitest/vitest.mjs run tests/intent-current-note.test.ts --testTimeout 30000 --pool=threads --reporter=verbose"
+    code_revision: "git:e1b42eb + 2026-12-17 v3.3.5 未提交工作树改动"
+    executed_at: "2026-12-17T14:12:39+08:00"
+    evidence_ref: "evidence/ac-run-v335.log"
+    baseline_version: 1
+    design_version: 1
+  - test_id: AC-003
+    status: pass
+    command: "node node_modules/vitest/vitest.mjs run tests/intent-current-note.test.ts --testTimeout 30000 --pool=threads --reporter=verbose"
+    code_revision: "git:e1b42eb + 2026-12-17 v3.3.5 未提交工作树改动"
+    executed_at: "2026-12-17T14:12:39+08:00"
+    evidence_ref: "evidence/ac-run-v335.log"
+    baseline_version: 1
+    design_version: 1
+  - test_id: AC-004
+    status: pass
+    command: "node node_modules/vitest/vitest.mjs run tests/intent-current-note.test.ts --testTimeout 30000 --pool=threads --reporter=verbose"
+    code_revision: "git:e1b42eb + 2026-12-17 v3.3.5 未提交工作树改动"
+    executed_at: "2026-12-17T14:12:39+08:00"
+    evidence_ref: "evidence/ac-run-v335.log"
+    baseline_version: 1
+    design_version: 1
+  - test_id: AC-005
+    status: pass
+    command: "node node_modules/vitest/vitest.mjs run tests/intent-current-note.test.ts --testTimeout 30000 --pool=threads --reporter=verbose"
+    code_revision: "git:e1b42eb + 2026-12-17 v3.3.5 未提交工作树改动"
+    executed_at: "2026-12-17T14:12:39+08:00"
+    evidence_ref: "evidence/ac-run-v335.log"
+    baseline_version: 1
+    design_version: 1
+  - test_id: AC-006
+    status: pass
+    command: "node node_modules/vitest/vitest.mjs run tests/intent-current-note.test.ts --testTimeout 30000 --pool=threads --reporter=verbose"
+    code_revision: "git:e1b42eb + 2026-12-17 v3.3.5 未提交工作树改动"
+    executed_at: "2026-12-17T14:12:39+08:00"
+    evidence_ref: "evidence/ac-run-v335.log"
+    baseline_version: 1
+    design_version: 1
+  - test_id: AC-007
+    status: pass
+    command: "node node_modules/vitest/vitest.mjs run tests/intent-current-note.test.ts --testTimeout 30000 --pool=threads --reporter=verbose"
+    code_revision: "git:e1b42eb + 2026-12-17 v3.3.5 未提交工作树改动"
+    executed_at: "2026-12-17T14:12:39+08:00"
+    evidence_ref: "evidence/ac-run-v335.log"
+    baseline_version: 1
+    design_version: 1
+  - test_id: AC-008
+    status: pass
+    command: "node node_modules/vitest/vitest.mjs run tests/intent-current-note.test.ts --testTimeout 30000 --pool=threads --reporter=verbose"
+    code_revision: "git:e1b42eb + 2026-12-17 v3.3.5 未提交工作树改动"
+    executed_at: "2026-12-17T14:12:39+08:00"
+    evidence_ref: "evidence/ac-run-v335.log"
+    baseline_version: 1
+    design_version: 1

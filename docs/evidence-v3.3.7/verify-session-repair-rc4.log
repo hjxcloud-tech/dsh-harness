@@ -1,0 +1,16 @@
+[setup] 真实样本: C:\Users\Lenovo\AppData\Local\Temp\dsh-repair-rc4-home-1efe98ab\sessions\--fixture--\session-fixture-0001\session.v4.jsonl.zstd (684KB, header.version=4, 文件名 session.v4.jsonl.zstd)
+[setup] 注入漂移 kind=3 form=3 descriptor=1 seqs=0 identity=2
+[check] total=1 ok=0 broken=1 fixed=0 errors=0 deferred=0 validating=true
+   broken — session event at seq 10 lacks an identified message
+[repair] total=1 ok=0 broken=0 fixed=1 errors=0 deferred=0 validating=true
+   fixed fixes={"seqs":0,"form":3,"descriptor":1,"identity":4,"kind":3}
+[check] total=1 ok=1 broken=0 fixed=0 errors=0 deferred=0 validating=true
+   ok
+[scale] 会话数=1 脚本 17839 + 入参 263 = 18102 字符（旧写法受 Windows 上限 32767 约束）
+[check] total=1 ok=1 broken=0 fixed=0 errors=0 deferred=0 validating=true
+   ok
+[scale] 枚举命中 v4=1 / 总计=1；只读复跑 成功
+[backup] 1 个备份文件: --fixture--__session-fixture-0001__session.v4.jsonl.zstd.bak
+[判定] 走同版本（v4 修复）分支：deferred=0 fixed=1 备份=1 规模=1/1
+
+==== SESSION REPAIR RESULT: PASS ====

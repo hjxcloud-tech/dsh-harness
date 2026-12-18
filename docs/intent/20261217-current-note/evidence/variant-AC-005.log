@@ -1,0 +1,43 @@
+# variant AC-005 for M-005
+# mutation: 把宿主半的 bridge-live TTL 从 10000ms 放大到 60000ms（忽略 10 秒过期）。
+# command (cwd = isolated copy): node node_modules/vitest/vitest.mjs run tests/intent-current-note.test.ts -t AC-005 --testTimeout 30000 --pool=threads --reporter=verbose
+# exit_code: 1
+
+
+ RUN  v2.1.9 C:/Users/Lenovo/AppData/Local/Temp/dsh-intent-variants-Hj2D6y/AC-005
+
+stdout | tests/intent-current-note.test.ts > intent 20261217-current-note (baseline v1 / design v1) > AC-005 当前笔记上下文只对有效心跳指向的会话生效
+[dsh-obsidian-bridge] apply called
+[dsh-obsidian-bridge] active-note context registered (session-scoped)
+
+ × tests/intent-current-note.test.ts > intent 20261217-current-note (baseline v1 / design v1) > AC-005 当前笔记上下文只对有效心跳指向的会话生效 326ms
+   → expected '[Obsidian 当前笔记] C:\Users\Lenovo\AppDa…' to be '' // Object.is equality
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 7 skipped (8)
+   Start at  11:28:15
+   Duration  8.22s (transform 5.94s, setup 87ms, collect 6.48s, tests 330ms, environment 1ms, prepare 817ms)
+
+
+--- STDERR ---
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/intent-current-note.test.ts > intent 20261217-current-note (baseline v1 / design v1) > AC-005 当前笔记上下文只对有效心跳指向的会话生效
+AssertionError: expected '[Obsidian 当前笔记] C:\Users\Lenovo\AppDa…' to be '' // Object.is equality
+
+- Expected
++ Received
+
++ [Obsidian 当前笔记] C:\Users\Lenovo\AppData\Local\Temp\dsh-intent-vault-7scdbM\当前笔记.md（用户说「当前笔记/当前文件/这篇/文章」或 @当前笔记/@当前文件 时指此文件）
+
+ ❯ tests/intent-current-note.test.ts:400:55
+    398|       // Same session S, heartbeat older than 10s: no context.
+    399|       writeLive(t.home, 'S-conn', FIXED_NOW - 10001, vault)
+    400|       expect(ctx.text({ session: { id: 'S-conn' } })).toBe('')
+       |                                                       ^
+    401| 
+    402|       // Heartbeat naming a different session: S gets nothing.
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+

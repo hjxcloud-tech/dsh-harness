@@ -1,0 +1,8 @@
+
+> dsh-obsidian-plugin@3.3.7 lint:review
+> node scripts/review-scan.mjs
+
+审查模拟：src/**/*.ts，文件级 disable 头已压住 1850 条（与商店侧同样不呈现）
+已定案保留的非阻断项 1 条：
+  · src/settings.ts:219  obsidianmd/settings-tab/prefer-setting-definitions
+✓ 除上述定案项外无剩余告警

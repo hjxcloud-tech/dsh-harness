@@ -1,0 +1,50 @@
+[
+  {
+    "id": "AC-001",
+    "misreadId": "M-001",
+    "exitCode": 1,
+    "sawAssertion": true,
+    "failedOne": true,
+    "log": "D:\\Software\\Obsidian\\07 coding project\\dsh-obsidian\\docs\\intent\\20261217-current-note\\evidence\\variant-AC-001.log"
+  },
+  {
+    "id": "AC-002",
+    "misreadId": "M-002",
+    "exitCode": 1,
+    "sawAssertion": true,
+    "failedOne": true,
+    "log": "D:\\Software\\Obsidian\\07 coding project\\dsh-obsidian\\docs\\intent\\20261217-current-note\\evidence\\variant-AC-002.log"
+  },
+  {
+    "id": "AC-003",
+    "misreadId": "M-003",
+    "exitCode": 1,
+    "sawAssertion": true,
+    "failedOne": true,
+    "log": "D:\\Software\\Obsidian\\07 coding project\\dsh-obsidian\\docs\\intent\\20261217-current-note\\evidence\\variant-AC-003.log"
+  },
+  {
+    "id": "AC-004",
+    "misreadId": "M-004",
+    "exitCode": 1,
+    "sawAssertion": true,
+    "failedOne": true,
+    "log": "D:\\Software\\Obsidian\\07 coding project\\dsh-obsidian\\docs\\intent\\20261217-current-note\\evidence\\variant-AC-004.log"
+  },
+  {
+    "id": "AC-005",
+    "misreadId": "M-005",
+    "exitCode": 1,
+    "sawAssertion": true,
+    "failedOne": true,
+    "log": "D:\\Software\\Obsidian\\07 coding project\\dsh-obsidian\\docs\\intent\\20261217-current-note\\evidence\\variant-AC-005.log"
+  },
+  {
+    "id": "AC-006",
+    "misreadId": "M-006",
+    "exitCode": 1,
+    "sawAssertion": true,
+    "failedOne": true,
+    "log": "D:\\Software\\Obsidian\\07 coding project\\dsh-obsidian\\docs\\intent\\20261217-current-note\\evidence\\variant-AC-006.log"
+  }
+]

@@ -1,0 +1,501 @@
+{
+ "verdict": "COMPATIBLE(检查 moved 项)",
+ "rows": [
+  {
+   "id": "webServer.tapIndex",
+   "why": "桥接往 index.html 注入页面脚本的唯一入口",
+   "a": {
+    "hits": 8,
+    "files": 3
+   },
+   "b": {
+    "hits": 8,
+    "files": 3
+   },
+   "status": "same"
+  },
+  {
+   "id": "connection.requestRejection",
+   "why": "0.2.x 的拒绝函数包裹点；0.3.0 已从上游移除（基线 0，旧分支保留）",
+   "a": {
+    "hits": 0,
+    "files": 0
+   },
+   "b": {
+    "hits": 0,
+    "files": 0
+   },
+   "status": "absent-both"
+  },
+  {
+   "id": "connection.admit",
+   "why": "0.2.x /api 与 WS 升级的直接鉴权门；0.3.0 只剩 HostConnectionService.admit 定义，桥接 V3 用它在事件层前做 Host 闸；正则只匹配连接服务的 admit 定义/调用，不误计 ptc-runtime 等无关 admit",
+   "a": {
+    "hits": 1,
+    "files": 1
+   },
+   "b": {
+    "hits": 1,
+    "files": 1
+   },
+   "status": "same"
+  },
+  {
+   "id": "connection.authorizeIndex",
+   "why": "0.2.x index 页鉴权（ob=1 直发放行）；0.3.0 只剩 token 插件内部",
+   "a": {
+    "hits": 2,
+    "files": 1
+   },
+   "b": {
+    "hits": 2,
+    "files": 1
+   },
+   "status": "same"
+  },
+  {
+   "id": "connection.authenticatedUrl",
+   "why": "0.2.x 带 token 的启动 URL 生成；0.3.0 只剩 token 插件内部",
+   "a": {
+    "hits": 2,
+    "files": 1
+   },
+   "b": {
+    "hits": 2,
+    "files": 1
+   },
+   "status": "same"
+  },
+  {
+   "id": "launchToken 每进程随机",
+   "why": "外部实例 token 不可附加 ⇒ 只能自起实例",
+   "a": {
+    "hits": 5,
+    "files": 1
+   },
+   "b": {
+    "hits": 5,
+    "files": 1
+   },
+   "status": "same"
+  },
+  {
+   "id": "agent/pre-step 钩子",
+   "why": "隐式行的隐藏编辑指令注入",
+   "a": {
+    "hits": 36,
+    "files": 34
+   },
+   "b": {
+    "hits": 36,
+    "files": 34
+   },
+   "status": "same"
+  },
+  {
+   "id": "agent.inbox 一次性投递",
+   "why": "pre-step 之外的会话内直投",
+   "a": {
+    "hits": 57,
+    "files": 17
+   },
+   "b": {
+    "hits": 57,
+    "files": 17
+   },
+   "status": "same"
+  },
+  {
+   "id": "引导 marker __DSH_BOOT__",
+   "why": "启动引导注入判据（嵌入桥接/启动校验）",
+   "a": {
+    "hits": 11,
+    "files": 7
+   },
+   "b": {
+    "hits": 11,
+    "files": 7
+   },
+   "status": "same"
+  },
+  {
+   "id": "client.js face createClientModuleSystem",
+   "why": "boot face 校验（bundle-face 错误分类）",
+   "a": {
+    "hits": 5,
+    "files": 2
+   },
+   "b": {
+    "hits": 5,
+    "files": 2
+   },
+   "status": "same"
+  },
+  {
+   "id": "dsh-client-modules 包",
+   "why": "客户端模块发现与预加载",
+   "a": {
+    "hits": 6,
+    "files": 4
+   },
+   "b": {
+    "hits": 6,
+    "files": 4
+   },
+   "status": "same"
+  },
+  {
+   "id": "embed token 变量 __DSH_EMBED_TOKEN__",
+   "why": "页面脚本读启动 token 的入口",
+   "a": {
+    "hits": 0,
+    "files": 0
+   },
+   "b": {
+    "hits": 0,
+    "files": 0
+   },
+   "status": "absent-both"
+  },
+  {
+   "id": "官方上传钩子 __DSH_FILE_UPLOAD__",
+   "why": "上传兜底载体（pre-Cordis 钩子）",
+   "a": {
+    "hits": 2,
+    "files": 2
+   },
+   "b": {
+    "hits": 2,
+    "files": 2
+   },
+   "status": "same"
+  },
+  {
+   "id": "上传 Worker 具名 dsh-file-upload",
+   "why": "面板内上传补丁的命中依据",
+   "a": {
+    "hits": 2,
+    "files": 2
+   },
+   "b": {
+    "hits": 2,
+    "files": 2
+   },
+   "status": "same"
+  },
+  {
+   "id": "上传路由 uploadFileBinary",
+   "why": "凭据注入的目标端点",
+   "a": {
+    "hits": 3,
+    "files": 3
+   },
+   "b": {
+    "hits": 3,
+    "files": 3
+   },
+   "status": "same"
+  },
+  {
+   "id": "home 路径 DSH_HOME 约定",
+   "why": "profile/桥接文件落位",
+   "a": {
+    "hits": 81,
+    "files": 19
+   },
+   "b": {
+    "hits": 81,
+    "files": 19
+   },
+   "status": "same"
+  },
+  {
+   "id": "会话格式目录 session-format-catalog",
+   "why": "会话修复用的迁移链",
+   "a": {
+    "hits": 10,
+    "files": 8
+   },
+   "b": {
+    "hits": 10,
+    "files": 8
+   },
+   "status": "same"
+  },
+  {
+   "id": "会话格式 v4 源 kind 硬拒（producer-owned）",
+   "why": "v4 起通用 kind:\"plugin\" 源包裹层被硬拒，插件注入源必须用生产者自己的 kind；本触点只反映该语义是否被上游改动，**行为**是否仍兼容由 scripts/verify-source-kind-admission.mjs 校验（符号法看不见语义收紧）",
+   "a": {
+    "hits": 2,
+    "files": 2
+   },
+   "b": {
+    "hits": 2,
+    "files": 2
+   },
+   "status": "same"
+  },
+  {
+   "id": "bundle 声明 dsh.bundle.patch",
+   "why": "bundle 层插件声明（配置修复/桥接自愈观察）",
+   "a": {
+    "hits": 7,
+    "files": 6
+   },
+   "b": {
+    "hits": 7,
+    "files": 6
+   },
+   "status": "same"
+  },
+  {
+   "id": "profile 模板 PROFILE_TEMPLATES",
+   "why": "内置档名保留名单的事实源",
+   "a": {
+    "hits": 17,
+    "files": 6
+   },
+   "b": {
+    "hits": 17,
+    "files": 6
+   },
+   "status": "same"
+  },
+  {
+   "id": "代建参数 --from-default-profile",
+   "why": "只建不 boot 的代建路径",
+   "a": {
+    "hits": 4,
+    "files": 2
+   },
+   "b": {
+    "hits": 4,
+    "files": 2
+   },
+   "status": "same"
+  },
+  {
+   "id": "代建参数 --dump-default-config",
+   "why": "同上（必须走 dump 分支才不 boot）",
+   "a": {
+    "hits": 4,
+    "files": 2
+   },
+   "b": {
+    "hits": 4,
+    "files": 2
+   },
+   "status": "same"
+  },
+  {
+   "id": "CLI 选项 --no-open",
+   "why": "避免启动弹浏览器",
+   "a": {
+    "hits": 11,
+    "files": 9
+   },
+   "b": {
+    "hits": 11,
+    "files": 9
+   },
+   "status": "same"
+  },
+  {
+   "id": "启动行 `dsh web:` 格式",
+   "why": "插件从子进程 stdout 捕获 token",
+   "a": {
+    "hits": 2,
+    "files": 1
+   },
+   "b": {
+    "hits": 2,
+    "files": 1
+   },
+   "status": "same"
+  },
+  {
+   "id": "客户端插件声明 dsh.client",
+   "why": "未来双面插件化的入口",
+   "a": {
+    "hits": 87,
+    "files": 41
+   },
+   "b": {
+    "hits": 87,
+    "files": 41
+   },
+   "status": "same"
+  },
+  {
+   "id": "外部修复工具 dsh-fix",
+   "why": "外部修复工具 dsh-fix（旧 AED 链已移除）",
+   "a": {
+    "hits": 0,
+    "files": 0
+   },
+   "b": {
+    "hits": 0,
+    "files": 0
+   },
+   "status": "absent-both"
+  },
+  {
+   "id": "输入框 Lexical data-phase",
+   "why": "受控编辑器写入定位",
+   "a": {
+    "hits": 13,
+    "files": 4
+   },
+   "b": {
+    "hits": 13,
+    "files": 4
+   },
+   "status": "same"
+  },
+  {
+   "id": "官方写入口 setDraft",
+   "why": "替代 DOM 写入的正解（未采用）",
+   "a": {
+    "hits": 57,
+    "files": 12
+   },
+   "b": {
+    "hits": 57,
+    "files": 12
+   },
+   "status": "same"
+  },
+  {
+   "id": "webServer.authorize 事件（0.3.0 准入）",
+   "why": "0.3.0 桥接插入凭据放行的位置（prepend 先于 connection 的浏览器信任栅栏）",
+   "a": {
+    "hits": 8,
+    "files": 5
+   },
+   "b": {
+    "hits": 8,
+    "files": 5
+   },
+   "status": "same"
+  },
+  {
+   "id": "webServer.request 事件（0.3.0 请求瀑布）",
+   "why": "0.3.0 token 交换与桥接 index 直发共用此瀑布（桥接 prepend 在前）",
+   "a": {
+    "hits": 11,
+    "files": 9
+   },
+   "b": {
+    "hits": 11,
+    "files": 9
+   },
+   "status": "same"
+  },
+  {
+   "id": "webServer.entry-url 事件（0.3.0 token 收集）",
+   "why": "0.3.0 删了 authenticatedUrl，桥接从该事件的登录链接里收集 token",
+   "a": {
+    "hits": 7,
+    "files": 5
+   },
+   "b": {
+    "hits": 7,
+    "files": 5
+   },
+   "status": "same"
+  },
+  {
+   "id": "webServer.upgrade 事件（0.3.0 WS 升级）",
+   "why": "0.3.0 WebSocket 升级认证链（/api/remote.mux 走 authorize → upgrade）",
+   "a": {
+    "hits": 8,
+    "files": 5
+   },
+   "b": {
+    "hits": 8,
+    "files": 5
+   },
+   "status": "same"
+  },
+  {
+   "id": "webServer.readResource（0.3.0 index 直发）",
+   "why": "0.3.0 桥接绕开 303+SameSite=Strict cookie 直接渲染 index 的入口",
+   "a": {
+    "hits": 8,
+    "files": 7
+   },
+   "b": {
+    "hits": 8,
+    "files": 7
+   },
+   "status": "same"
+  },
+  {
+   "id": "connection.browserPeer（0.3.0 准入 Peer）",
+   "why": "0.3.0 桥接 allow 返回的 Peer（与 0.2.x admit 包裹同权）",
+   "a": {
+    "hits": 6,
+    "files": 4
+   },
+   "b": {
+    "hits": 6,
+    "files": 4
+   },
+   "status": "same"
+  },
+  {
+   "id": "webServer.getOrigin（0.3.0 基址）",
+   "why": "0.3.0 桥接取入口基址并拼 readResource 的目标 URL",
+   "a": {
+    "hits": 52,
+    "files": 14
+   },
+   "b": {
+    "hits": 52,
+    "files": 14
+   },
+   "status": "same"
+  }
+ ],
+ "packages": {
+  "added": [],
+  "removed": []
+ },
+ "versions": [
+  {
+   "pkg": "dsh",
+   "a": "0.3.0-rc.3",
+   "b": "0.3.0-rc.4"
+  },
+  {
+   "pkg": "dsh-client-file-upload",
+   "a": "0.3.0-rc.3",
+   "b": "0.3.0-rc.4"
+  },
+  {
+   "pkg": "dsh-client-connection",
+   "a": "0.3.0-rc.3",
+   "b": "0.3.0-rc.4"
+  },
+  {
+   "pkg": "dsh-client-modules",
+   "a": "0.3.0-rc.3",
+   "b": "0.3.0-rc.4"
+  },
+  {
+   "pkg": "dsh-app-boot",
+   "a": "0.3.0-rc.3",
+   "b": "0.3.0-rc.4"
+  },
+  {
+   "pkg": "dsh-session-format-catalog",
+   "a": "0.3.0-rc.3",
+   "b": "0.3.0-rc.4"
+  },
+  {
+   "pkg": "dsh-api-session-controller",
+   "a": "0.3.0-rc.3",
+   "b": "0.3.0-rc.4"
+  }
+ ]
+}

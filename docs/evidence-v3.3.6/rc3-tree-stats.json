@@ -1,0 +1,15 @@
+{
+  "rc2Global": {
+    "root": "C:/Users/Lenovo/AppData/Roaming/npm/node_modules",
+    "scannedFiles": 1482
+  },
+  "rc3Isolated": {
+    "root": "C:/Users/Lenovo/AppData/Local/Temp/dsh-030rc3-tree/node_modules",
+    "scannedFiles": 1484
+  },
+  "addedInRc3": [
+    "dsh-cua-animations/lib/client.js",
+    "dsh-user-questions/lib/types/question-deadline.js"
+  ],
+  "removedInRc3": []
+}

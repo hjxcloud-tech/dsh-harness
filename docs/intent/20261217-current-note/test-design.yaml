@@ -1,0 +1,169 @@
+schema_version: 1
+change_id: "20261217-current-note"
+design_version: 1
+baseline_version: 1
+strategy:
+  rationale: "已封存基线把本次验收限在「当前笔记关联、按需注入、会话隔离与写授权」的逻辑契约。核心可观察对象是插件导出的设置加载、桥接宿主生成的上下文文本、pre-step 投递决定、写根注册/撤销，以及 @ 载荷与客户端选择行为；这些对象可在 Node/Vitest 中直接以真实生产模块运行并精确断言，不启动可视化 Obsidian 或真实模型。真实 UI/真实 DSH 进程不在本次自动断言范围。P1 的 README 默认值另以仓库文件文本断言。"
+  levels: [unit, contract, component-integration]
+data_strategy:
+  - "设置迁移：用临时目录 data.json 构造四类输入（不存在、旧版 activeFileContext=true 且无迁移标记、有标记且用户已开启、有标记且用户已保持关闭），调用插件真实加载/保存逻辑后读取持久化结果。"
+  - "上下文与按需：用唯一正文哨兵（如 INTENT_BODY_SENTINEL_DO_NOT_LEAK_7f3a）与固定绝对路径夹具；通过桥接宿主 harness 驱动真实生成代码，捕获 systemPrompt.context 返回值、agent/pre-step 决策的 inbox 投递，不把哨兵写入真实用户笔记。"
+  - "会话与 TTL：用临时 active-file.json 与 bridge-live.json 夹具，固定可控当前时间；有效心跳取 9999ms、过期取 10001ms，比较连接会话 S 与无关会话 T 的返回值。"
+  - "写授权：用可记录调用的 sandbox 替身记录 registerWritableRoot / dispose 及会话归属；不实际执行文件写入，不触碰用户 Vault。"
+  - "@：用真实生成的宿主 vault state 载荷与客户端候选函数/生成代码输入 autoAssoc=false 的当前笔记夹具，断言当前笔记排序、标签与插入文本。"
+  - "README：按行读取仓库 README.md，定位中英文 Key settings / 主要设置表的自动关联行，断言默认值列；不做模糊全文匹配。"
+  - "错误变体：把仓库复制到临时目录（排除 node_modules 后 junction 复用），只改一个生产逻辑制造误读并运行同一条 AC 测试；预期为断言失败而非编译/环境异常。生产仓库不被变体修改。"
+mock_strategy:
+  - dependency: "DSH 宿主（systemPrompt.context、agent/pre-step、inbox 投递）"
+    isolated_behavior: "以桥接宿主 harness 装载实际生成的宿主机代码，记录它返回的上下文文本与投递决定，不启动真实 DSH 调度。"
+    cannot_verify: "真实 DSH 进程的会话调度与持久化、真实模型是否按提示行动、真实 Obsidian iframe 挂载。"
+    covered_by: [AC-003, AC-004, AC-005]
+  - dependency: "DSH sandbox 的可写根注册 API"
+    isolated_behavior: "用只记录 grant/dispose 回调的替身观察实际宿主代码的授权成员资格。"
+    cannot_verify: "真实 sandbox 对文件写入的允许/拒绝结果；真实 Vault 的落盘副作用。"
+    covered_by: [AC-006]
+  - dependency: "Obsidian 插件宿主 API（Plugin.loadData/saveData）"
+    isolated_behavior: "用临时 data.json 与最小宿主对象调用真实设置加载逻辑。"
+    cannot_verify: "真实 Obsidian 设置页渲染与用户点击交互。"
+    covered_by: [AC-001, AC-002]
+environment:
+  runner: "Node.js v26.15.0 + Vitest 2.1.9（项目现有 devDependency）"
+  command: "node node_modules/vitest/vitest.mjs run tests/intent-current-note.test.ts --testTimeout 30000 --pool=threads --reporter=verbose"
+  constraints: "Windows 本机；不启动真实 Obsidian UI/真实 DSH 端口；仅用临时夹具；代码基线 git:e1b42eb；证据日志写 docs/intent/20261217-current-note/evidence/。"
+tools:
+  - id: TOOL-001
+    name: "Vitest 2.1.9（Node.js 26.15.0）"
+    purpose: "执行新增的 TypeScript 验收测试，观察真实生产模块在临时夹具与宿主 harness 下的返回值、投递决定与授权调用。"
+    capabilities:
+      - "精确断言设置值、上下文文本、投递次数、会话授权成员资格与 README 单元格"
+      - "临时目录与固定输入夹具"
+      - "隔离副本上的错误变体反查"
+    limits: "不启动可视化 Obsidian 与真实 DSH 进程，不证明真实 UI 渲染、输入法交互、模型行为或真实文件写入结果。"
+    availability: available
+    version: "vitest 2.1.9 / Node.js 26.15.0 / Windows"
+misreads:
+  - id: M-001
+    intent_id: INT-001
+    description: "沿用旧默认值：新装 activeFileContext 仍为 true（README 设置表旧文案写 on/开）。"
+    why_plausible: "v3.3.4 之前长期默认开启，README 的默认值列仍写 on/开，容易把旧默认保留下来而只改说明。"
+    distinguishing_case:
+      case_id: DC-001
+      preconditions: "空数据目录，无既有 data.json。"
+      input: "首次加载插件默认设置。"
+      expected_intent: "activeFileContext === false，默认不常驻关联当前笔记。"
+      expected_misread: "activeFileContext === true，仍默认常驻关联。"
+  - id: M-002
+    intent_id: INT-002
+    description: "每次加载都强制关闭 activeFileContext，或未写入迁移标记，导致用户手动重新开启后又被关闭。"
+    why_plausible: "迁移逻辑若只看标记是否存在或忽略用户后续修改，很容易把一次性迁移写成永久覆盖。"
+    distinguishing_case:
+      case_id: DC-002
+      preconditions: "旧版 data.json：activeFileContext=true，无 activeFileContextMigratedOff 字段。"
+      input: "首次加载后用户手动把 activeFileContext 设为 true，再重新加载。"
+      expected_intent: "首次加载后为 false/标记 true；手动开启后重新加载仍为 true，不被再次关闭。"
+      expected_misread: "第二次加载后 activeFileContext 又变回 false。"
+  - id: M-003
+    intent_id: INT-003
+    description: "开启时沿用旧版多行上下文（Vault 相对路径、字数体量、使用规则/写入授权宣告），把非必要信息一并注入。"
+    why_plausible: "v3.3.0 之前的上下文就是 4–5 行且包含相对路径、字数和写入授权宣告。"
+    distinguishing_case:
+      case_id: DC-003
+      preconditions: "连接会话 S 心跳有效，activeFileContext=true，allowWrite=true，笔记正文含唯一哨兵。"
+      input: "为 S 构建当前笔记上下文文本。"
+      expected_intent: "恰为 1 行：以 [Obsidian 当前笔记] 开头、含绝对路径，不含正文哨兵、Vault：、字数或写入授权宣告。"
+      expected_misread: "返回多行并含 Vault 相对路径/字数/写入授权宣告（或正文）。"
+  - id: M-004
+    intent_id: INT-004
+    description: "关闭自动关联后仍向连接会话常驻注入当前笔记上下文（把 autoAssoc=false 当成仅影响 UI 或忘记在上下文返回处判断）。"
+    why_plausible: "旧版对连接会话总是返回当前笔记上下文；新增开关若不贯穿上下文返回路径，关闭后仍会看到路径。"
+    distinguishing_case:
+      case_id: DC-004
+      preconditions: "连接会话 S 心跳有效，autoAssoc=false，activeFileContext 设置关闭。"
+      input: "读取 S 的常驻 systemPrompt.context。"
+      expected_intent: "返回空；仅显式消息可在 pre-step 按需注入一次。"
+      expected_misread: "仍返回含当前笔记绝对路径的常驻上下文。"
+  - id: M-005
+    intent_id: INT-005
+    description: "只读取当前笔记状态，不校验 bridge-live 心跳的 sessionId 与 10 秒 TTL，向任意会话或过期后仍返回上下文。"
+    why_plausible: "v3.2.x 使用 24 小时 TTL 的全局注入；若沿用旧判据或忘记 sessionId 比较，隔离与失效都会缺失。"
+    distinguishing_case:
+      case_id: DC-005
+      preconditions: "bridge-live 有效指向 S；另有一个无关会话 T。"
+      input: "以 T 查询上下文；把心跳年龄改为 10001ms 后再以 S 查询。"
+      expected_intent: "T 得到空；过期后 S 也得到空。"
+      expected_misread: "T 或过期后的 S 仍得到含路径的上下文。"
+  - id: M-006
+    intent_id: INT-006
+    description: "把写授权当作自动关联的附属能力：autoAssoc=false 时不再为连接会话注册 Vault 可写根。"
+    why_plausible: "两个开关都在同一设置页且文案相邻；把关闭自动关联理解成关闭 Obsidian 集成的全部能力是常见误读。"
+    distinguishing_case:
+      case_id: DC-006
+      preconditions: "桥接开启，连接会话 S 心跳有效，autoAssoc=false，allowWrite=true。"
+      input: "执行连接会话的写授权同步。"
+      expected_intent: "S 获得 Vault 写根（与自动关联开关独立）；上下文提示不宣告授权。"
+      expected_misread: "S 未获得写根，写授权随自动关联一起被关闭。"
+tests:
+  - id: AC-001
+    path: "tests/intent-current-note.test.ts::AC-001 全新安装 activeFileContext 默认关闭"
+    level: unit
+    intent_ids: [INT-001]
+    misread_ids: [M-001]
+    oracle_source: [INT-001, D-001]
+    tool_ids: [TOOL-001]
+    note: "读实际默认设置并走首次加载；断言 activeFileContext=false 且默认已带迁移标记。"
+  - id: AC-002
+    path: "tests/intent-current-note.test.ts::AC-002 旧数据只关闭一次并尊重手动重新开启"
+    level: component-integration
+    intent_ids: [INT-002]
+    misread_ids: [M-002]
+    oracle_source: [INT-002, D-001]
+    tool_ids: [TOOL-001]
+    note: "旧数据无标记 → 首次关闭并写标记；手动改 true 再加载 → 保持 true。"
+  - id: AC-003
+    path: "tests/intent-current-note.test.ts::AC-003 开启自动关联时连接会话只得到一行纯路径事实"
+    level: contract
+    intent_ids: [INT-003]
+    misread_ids: [M-003]
+    oracle_source: [INT-003]
+    tool_ids: [TOOL-001]
+    note: "连接会话有效、autoAssoc=true、allowWrite=true；检查单行/绝对路径/无正文哨兵/无相对路径字数/无授权宣告。"
+  - id: AC-004
+    path: "tests/intent-current-note.test.ts::AC-004 关闭自动关联后仅显式触发按需注入且同消息去重"
+    level: component-integration
+    intent_ids: [INT-004]
+    misread_ids: [M-004]
+    oracle_source: [INT-004]
+    tool_ids: [TOOL-001]
+    note: "覆盖常驻为空、显式词一次、同消息再次不重复、模糊指代不触发、BRIDGES 消息跳过、无关会话不触发。"
+  - id: AC-005
+    path: "tests/intent-current-note.test.ts::AC-005 当前笔记上下文只对有效心跳指向的会话生效"
+    level: contract
+    intent_ids: [INT-005]
+    misread_ids: [M-005]
+    oracle_source: [INT-005]
+    tool_ids: [TOOL-001]
+    note: "有效 9999ms 的 S 有上下文；T 无；10001ms 过期后 S 无。"
+  - id: AC-006
+    path: "tests/intent-current-note.test.ts::AC-006 写授权独立于自动关联且仅授予连接会话"
+    level: component-integration
+    intent_ids: [INT-006]
+    misread_ids: [M-006]
+    oracle_source: [INT-006]
+    tool_ids: [TOOL-001]
+    note: "autoAssoc=false/allowWrite=true → S 有根、T 无；allowWrite=false 或过期 → 撤销；会话切换 → 旧撤销新授予；提示词不宣告授权。"
+  - id: AC-007
+    path: "tests/intent-current-note.test.ts::AC-007 自动关联关闭时 @ 仍推荐当前笔记并可插入精确引用"
+    level: contract
+    intent_ids: [INT-007]
+    misread_ids: []
+    oracle_source: [INT-007]
+    tool_ids: [TOOL-001]
+    note: "autoAssoc/attach=false 仍下发 active；候选中当前笔记排第一并带推荐标签；插入文本为 @\"绝对路径\"。"
+  - id: AC-008
+    path: "tests/intent-current-note.test.ts::AC-008 README 中英文设置表默认值应为关闭"
+    level: unit
+    intent_ids: [INT-008]
+    misread_ids: []
+    oracle_source: [INT-008, D-001]
+    tool_ids: [TOOL-001]
+    note: "按行定位 README L82/L228 的自动关联行与默认值列，断言为 off/关；当前应为已记录的文档缺陷。"

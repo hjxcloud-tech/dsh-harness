@@ -1,0 +1,28 @@
+  · 临时 DSH home：C:\Users\Lenovo\AppData\Local\Temp\dsh-setdraft-e2e-LcQfAJ
+  · 首启 DSH 物化 profile（首次可能 30~60s）…
+  · 重启 DSH 载入桥接（需重新 link 包，可能 30~60s）…
+  · 面板页（iframe 嵌 DSH）：http://127.0.0.1:3260/panel.html
+  · 等待会话/composer 挂载：8s
+  · ack={"type":"dsh-fill-ack","ok":true,"had":false,"note":"setdraft","sd":true,"setDraft":null} after={"ae":"H2","af":true,"nBridge":1,"focused":false,"text":"[ BRIDGES is delivering packages for you…… · 12 words · L1:1-L2:3 · D:\\deepseek-harness\\notes\\e2e.md · ]"}
+桥接 setDraft 快路径真机端到端探针
+  临时 DSH home   C:\Users\Lenovo\AppData\Local\Temp\dsh-setdraft-e2e-LcQfAJ
+
+PASS  pre-1  本机找到 dsh（@deepseek-ai/dsh/lib/bin.js）
+PASS  pre-2  本机找到 Chrome/Edge（可用 DSH_E2E_CHROME 指定）
+PASS  pre-3  隐式行 payload 由 buildBridgeMessage 生成（与生产同源）
+PASS  1  profile 可物化（首启给出带 token 的 URL）
+PASS  2  桥接以 package 模式落地（installAs=package）
+PASS  3  带桥接的实例启动并给出 URL
+PASS  5  headless 浏览器打开了面板页
+PASS  6  iframe 内桥接脚本已注册并向父页报到（闸门 window.top!==window.self 放行）
+PASS  4  页面文档内含桥接注入脚本（页面侧消费方在位）
+PASS  A  __DSH_BOOT__.entries 含裸包名条目 dsh-obsidian-bridge
+PASS  B  客户端半把 window.__DSH_BRIDGE_SET_DRAFT__ 挂成函数
+PASS  C  填充走官方模型层（回执 note=setdraft 且 sd=true，非 DOM 兜底）
+PASS  D  输入框 DOM 里恰好出现一条隐式行（无重复前置）
+PASS  E1  写入时输入框**没有**焦点（回执 had=false）
+PASS  E2  写入前后 activeElement 与 hasFocus() 均未改变（不抢焦点）
+PASS  F  能力上报 dsh-bridge-cap{setDraft:true} 已送达父页
+PASS  G  取消框选：走模型层且隐式行被清干净
+
+结论：全部通过（17/17）

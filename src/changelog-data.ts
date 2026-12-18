@@ -11,6 +11,41 @@ export interface ChangelogEntry {
 
 export const PLUGIN_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.3.7',
+    items: [
+      [
+        '**适配 DSH 0.3.0-rc.4**：实测适配上界与兼容触点基线同步升至 0.3.0-rc.4，隔离验证覆盖嵌入认证、桥接、`@` 候选与会话修复',
+        '**Adapted to DSH 0.3.0-rc.4**: the verified upper bound and compatibility seam baseline now cover 0.3.0-rc.4, with isolated checks for embed authentication, the bridge, @ suggestions and session repair',
+      ],
+    ],
+  },
+  {
+    version: '3.3.6',
+    items: [
+      [
+        '**适配 DSH 0.3.0-rc.3**：实测适配上界与兼容触点基线同步升至 0.3.0-rc.3，隔离验证覆盖嵌入认证、桥接、`@` 候选与会话修复',
+        '**Adapted to DSH 0.3.0-rc.3**: the verified upper bound and compatibility seam baseline now cover 0.3.0-rc.3, with isolated checks for embed authentication, the bridge, @ suggestions and session repair',
+      ],
+      [
+        '**修复桥接链接被旧副本占用时误报并回滚开关的问题**：确认属于本插件旧实体副本时自动整目录隔离到 DSH_HOME 同级 `.dsh-bridge-quarantine` 后重建 junction；其它占用、外链或权限/IO 失败不改补丁并返回结构化原因，设置页「桥接状态」显示请求/实际模式、冲突与备份路径，并提供确认后的「修复桥接链接」入口',
+        '**Fixed bridge link failures caused by an older physical copy**: a confirmed older copy is quarantined intact under `.dsh-bridge-quarantine` beside DSH_HOME and the junction is rebuilt; other occupants, foreign links or permission/IO failures leave the patch untouched with structured reasons, and Settings → Bridge status shows requested/actual mode, conflict and backup paths, plus a confirmed “Repair bridge link” action',
+      ],
+    ],
+  },
+  {
+    version: '3.3.5',
+    items: [
+      [
+        '**新增按文档名推荐**：在 `@` 后输入文档名，或在 `@` 后按空格输入含空格的文档名，即可搜索并按标题相关度推荐全库文本笔记，选中插入精确文件引用',
+        '**Document-name suggestions for @**: type a document name after `@`, or press Space after `@` for names with spaces, to search and rank vault text notes by title relevance and insert an exact file mention',
+      ],
+      [
+        '**修正并精简 README**：自动关联当前笔记的默认值改为 off/关，功能介绍、设置、隐私与故障排查文案更短',
+        '**README corrected and shortened**: the Auto-associate current note default is now shown as off, with tighter feature, settings, privacy and troubleshooting sections',
+      ],
+    ],
+  },
+  {
     version: '3.3.4',
     items: [
       [

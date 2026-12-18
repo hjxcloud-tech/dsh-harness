@@ -1,0 +1,128 @@
+{
+  "countA": 388,
+  "countB": 388,
+  "added": [],
+  "removed": [],
+  "changed": [
+    {
+      "name": "@deepseek-ai/dsh-user-questions",
+      "versionA": "0.3.0-rc.2",
+      "versionB": "0.3.0-rc.3",
+      "changedFiles": 5
+    },
+    {
+      "name": "@deepseek-ai/dsh-app-cast",
+      "versionA": "0.3.0-rc.2",
+      "versionB": "0.3.0-rc.3",
+      "changedFiles": 4
+    },
+    {
+      "name": "@deepseek-ai/dsh-cua",
+      "versionA": "0.3.0-rc.2",
+      "versionB": "0.3.0-rc.3",
+      "changedFiles": 3
+    },
+    {
+      "name": "@deepseek-ai/dsh-cua-animations",
+      "versionA": "0.3.0-rc.2",
+      "versionB": "0.3.0-rc.3",
+      "changedFiles": 3
+    },
+    {
+      "name": "@deepseek-ai/dsh-cordis-host-runner",
+      "versionA": "0.3.0-rc.2",
+      "versionB": "0.3.0-rc.3",
+      "changedFiles": 2
+    },
+    {
+      "name": "@deepseek-ai/dsh-working-directory",
+      "versionA": "0.3.0-rc.2",
+      "versionB": "0.3.0-rc.3",
+      "changedFiles": 2
+    },
+    {
+      "name": "@deepseek-ai/dsh-api-remotes",
+      "versionA": "0.3.0-rc.2",
+      "versionB": "0.3.0-rc.3",
+      "changedFiles": 1
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-modules",
+      "versionA": "0.3.0-rc.2",
+      "versionB": "0.3.0-rc.3",
+      "changedFiles": 1
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-approval",
+      "versionA": "0.3.0-rc.2",
+      "versionB": "0.3.0-rc.3",
+      "changedFiles": 1
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-connectors",
+      "versionA": "0.3.0-rc.2",
+      "versionB": "0.3.0-rc.3",
+      "changedFiles": 1
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings-account",
+      "versionA": "0.3.0-rc.2",
+      "versionB": "0.3.0-rc.3",
+      "changedFiles": 1
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings-general",
+      "versionA": "0.3.0-rc.2",
+      "versionB": "0.3.0-rc.3",
+      "changedFiles": 1
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-sidebar",
+      "versionA": "0.3.0-rc.2",
+      "versionB": "0.3.0-rc.3",
+      "changedFiles": 1
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-user-questions",
+      "versionA": "0.3.0-rc.2",
+      "versionB": "0.3.0-rc.3",
+      "changedFiles": 1
+    },
+    {
+      "name": "@deepseek-ai/dsh-cordis-client-runner",
+      "versionA": "0.3.0-rc.2",
+      "versionB": "0.3.0-rc.3",
+      "changedFiles": 1
+    },
+    {
+      "name": "@deepseek-ai/dsh-exec-host",
+      "versionA": "0.3.0-rc.2",
+      "versionB": "0.3.0-rc.3",
+      "changedFiles": 1
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-liveshare",
+      "versionA": "0.3.0-rc.2",
+      "versionB": "0.3.0-rc.3",
+      "changedFiles": 1
+    },
+    {
+      "name": "@deepseek-ai/dsh-timeline",
+      "versionA": "0.3.0-rc.2",
+      "versionB": "0.3.0-rc.3",
+      "changedFiles": 1
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-registry-native",
+      "versionA": "0.3.0-rc.2",
+      "versionB": "0.3.0-rc.3",
+      "changedFiles": 1
+    },
+    {
+      "name": "@deepseek-ai/dsh-working-directory-context",
+      "versionA": "0.3.0-rc.2",
+      "versionB": "0.3.0-rc.3",
+      "changedFiles": 1
+    }
+  ]
+}

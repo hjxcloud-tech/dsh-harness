@@ -1,0 +1,40 @@
+# variant AC-002 for M-002
+# mutation: 每次加载都强制关闭（把迁移条件改为 data !== undefined，不再只做一次）。
+# command (cwd = isolated copy): node node_modules/vitest/vitest.mjs run tests/intent-current-note.test.ts -t AC-002 --testTimeout 30000 --pool=threads --reporter=verbose
+# exit_code: 1
+
+
+ RUN  v2.1.9 C:/Users/Lenovo/AppData/Local/Temp/dsh-intent-variants-Hj2D6y/AC-002
+
+ × tests/intent-current-note.test.ts > intent 20261217-current-note (baseline v1 / design v1) > AC-002 旧数据只关闭一次并尊重手动重新开启
+   → expected false to be true // Object.is equality
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 7 skipped (8)
+   Start at  11:27:56
+   Duration  4.76s (transform 3.03s, setup 140ms, collect 3.23s, tests 74ms, environment 1ms, prepare 645ms)
+
+
+--- STDERR ---
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/intent-current-note.test.ts > intent 20261217-current-note (baseline v1 / design v1) > AC-002 旧数据只关闭一次并尊重手动重新开启
+AssertionError: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ tests/intent-current-note.test.ts:274:49
+    272|       const second = makeFileBackedPlugin(file)
+    273|       await second.loadSettings()
+    274|       expect(second.settings.activeFileContext).toBe(true)
+       |                                                 ^
+    275|       expect(second.settings.activeFileContextMigratedOff).toBe(true)
+    276|     } finally {
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
