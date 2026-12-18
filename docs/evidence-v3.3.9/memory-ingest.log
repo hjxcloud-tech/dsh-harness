@@ -1,17 +1,366 @@
 
 ============================================================
   ✅ 记忆索引重建完成（memory_chunks）
-  chunks: 0 | 重建文件: 0 | 跳过: 83 | 移除: 0 | BM25: 2477
+  chunks: 480 | 重建文件: 5 | 跳过: 78 | 移除: 0 | BM25: 2488
   条目: 383 | 已废止条目: 2
 ============================================================
 
+2026-12-18 20:32:43,301 [INFO] core.vector_store: Deleted chunks for 99 记忆/协作状态/dsh-obsidian-plugin.md
+2026-12-18 20:32:56,105 [INFO] core.embedder: Loading embedding model: D:\Software\Obsidian\06 skill&agent\rag-vector-library\models\bge-small-zh-v1.5
+2026-12-18 20:32:56,106 [INFO] sentence_transformers.base.model: No device provided, using cpu
+2026-12-18 20:32:56,106 [INFO] sentence_transformers.base.model: Loading SentenceTransformer model from D:\Software\Obsidian\06 skill&agent\rag-vector-library\models\bge-small-zh-v1.5.
+
+Loading weights:   0%|          | 0/71 [00:00<?, ?it/s]
+Loading weights: 100%|██████████| 71/71 [00:00<00:00, 1228.38it/s]
+2026-12-18 20:32:56,525 [INFO] core.embedder: Embedding model loaded (max_seq_length=512, expected 512)
+2026-12-18 20:32:56,526 [WARNING] core.embedder: Text length (663 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,526 [WARNING] core.embedder: Text length (585 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,526 [WARNING] core.embedder: Text length (703 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,526 [WARNING] core.embedder: Text length (703 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,526 [WARNING] core.embedder: Text length (588 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,526 [WARNING] core.embedder: Text length (805 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,526 [WARNING] core.embedder: Text length (804 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,527 [WARNING] core.embedder: Text length (805 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,527 [WARNING] core.embedder: Text length (845 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,527 [WARNING] core.embedder: Text length (873 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,527 [WARNING] core.embedder: Text length (757 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,527 [WARNING] core.embedder: Text length (480 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,527 [WARNING] core.embedder: Text length (563 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,527 [WARNING] core.embedder: Text length (707 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,527 [WARNING] core.embedder: Text length (735 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,528 [WARNING] core.embedder: Text length (464 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,528 [WARNING] core.embedder: Text length (570 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,528 [WARNING] core.embedder: Text length (719 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,528 [WARNING] core.embedder: Text length (600 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,528 [WARNING] core.embedder: Text length (836 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,529 [WARNING] core.embedder: Text length (835 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,529 [WARNING] core.embedder: Text length (836 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,529 [WARNING] core.embedder: Text length (836 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,529 [WARNING] core.embedder: Text length (507 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,529 [WARNING] core.embedder: Text length (595 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,529 [WARNING] core.embedder: Text length (793 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,529 [WARNING] core.embedder: Text length (793 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,529 [WARNING] core.embedder: Text length (793 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,529 [WARNING] core.embedder: Text length (663 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,530 [WARNING] core.embedder: Text length (818 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,530 [WARNING] core.embedder: Text length (703 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,530 [WARNING] core.embedder: Text length (703 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,530 [WARNING] core.embedder: Text length (703 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,530 [WARNING] core.embedder: Text length (694 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,530 [WARNING] core.embedder: Text length (694 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,530 [WARNING] core.embedder: Text length (694 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,530 [WARNING] core.embedder: Text length (694 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,530 [WARNING] core.embedder: Text length (694 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,530 [WARNING] core.embedder: Text length (694 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,530 [WARNING] core.embedder: Text length (694 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,531 [WARNING] core.embedder: Text length (721 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,531 [WARNING] core.embedder: Text length (721 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,531 [WARNING] core.embedder: Text length (721 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,531 [WARNING] core.embedder: Text length (708 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,531 [WARNING] core.embedder: Text length (923 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,531 [WARNING] core.embedder: Text length (923 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,531 [WARNING] core.embedder: Text length (923 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,531 [WARNING] core.embedder: Text length (755 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,531 [WARNING] core.embedder: Text length (835 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,531 [WARNING] core.embedder: Text length (835 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,532 [WARNING] core.embedder: Text length (945 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,532 [WARNING] core.embedder: Text length (945 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,532 [WARNING] core.embedder: Text length (530 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,532 [WARNING] core.embedder: Text length (795 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,532 [WARNING] core.embedder: Text length (795 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,532 [WARNING] core.embedder: Text length (795 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,532 [WARNING] core.embedder: Text length (819 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,533 [WARNING] core.embedder: Text length (819 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,533 [WARNING] core.embedder: Text length (819 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,533 [WARNING] core.embedder: Text length (819 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,533 [WARNING] core.embedder: Text length (826 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,533 [WARNING] core.embedder: Text length (827 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,533 [WARNING] core.embedder: Text length (579 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,533 [WARNING] core.embedder: Text length (696 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,533 [WARNING] core.embedder: Text length (696 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,533 [WARNING] core.embedder: Text length (846 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,533 [WARNING] core.embedder: Text length (829 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,534 [WARNING] core.embedder: Text length (773 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,534 [WARNING] core.embedder: Text length (773 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,534 [WARNING] core.embedder: Text length (723 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,534 [WARNING] core.embedder: Text length (723 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,534 [WARNING] core.embedder: Text length (723 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,534 [WARNING] core.embedder: Text length (723 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,534 [WARNING] core.embedder: Text length (801 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,534 [WARNING] core.embedder: Text length (801 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,535 [WARNING] core.embedder: Text length (739 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,535 [WARNING] core.embedder: Text length (756 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,535 [WARNING] core.embedder: Text length (881 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,535 [WARNING] core.embedder: Text length (838 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,535 [WARNING] core.embedder: Text length (613 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,535 [WARNING] core.embedder: Text length (894 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,535 [WARNING] core.embedder: Text length (753 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,535 [WARNING] core.embedder: Text length (675 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,535 [WARNING] core.embedder: Text length (803 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,536 [WARNING] core.embedder: Text length (803 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,536 [WARNING] core.embedder: Text length (792 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,536 [WARNING] core.embedder: Text length (835 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,536 [WARNING] core.embedder: Text length (835 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,536 [WARNING] core.embedder: Text length (770 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,536 [WARNING] core.embedder: Text length (603 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,536 [WARNING] core.embedder: Text length (603 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,536 [WARNING] core.embedder: Text length (682 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,537 [WARNING] core.embedder: Text length (682 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,537 [WARNING] core.embedder: Text length (781 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,537 [WARNING] core.embedder: Text length (782 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,537 [WARNING] core.embedder: Text length (782 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,537 [WARNING] core.embedder: Text length (781 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,537 [WARNING] core.embedder: Text length (782 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,537 [WARNING] core.embedder: Text length (799 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,537 [WARNING] core.embedder: Text length (799 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,537 [WARNING] core.embedder: Text length (823 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,538 [WARNING] core.embedder: Text length (823 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,538 [WARNING] core.embedder: Text length (823 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,538 [WARNING] core.embedder: Text length (823 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,538 [WARNING] core.embedder: Text length (822 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,538 [WARNING] core.embedder: Text length (823 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,538 [WARNING] core.embedder: Text length (796 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,539 [WARNING] core.embedder: Text length (795 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,539 [WARNING] core.embedder: Text length (796 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,539 [WARNING] core.embedder: Text length (682 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,539 [WARNING] core.embedder: Text length (486 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,539 [WARNING] core.embedder: Text length (954 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,540 [WARNING] core.embedder: Text length (487 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,540 [WARNING] core.embedder: Text length (656 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,540 [WARNING] core.embedder: Text length (724 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,540 [WARNING] core.embedder: Text length (682 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,540 [WARNING] core.embedder: Text length (757 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,540 [WARNING] core.embedder: Text length (795 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,541 [WARNING] core.embedder: Text length (595 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,541 [WARNING] core.embedder: Text length (593 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,541 [WARNING] core.embedder: Text length (636 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,541 [WARNING] core.embedder: Text length (851 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,541 [WARNING] core.embedder: Text length (635 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,541 [WARNING] core.embedder: Text length (705 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,541 [WARNING] core.embedder: Text length (497 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,542 [WARNING] core.embedder: Text length (727 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,542 [WARNING] core.embedder: Text length (910 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,542 [WARNING] core.embedder: Text length (548 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,542 [WARNING] core.embedder: Text length (518 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,542 [WARNING] core.embedder: Text length (694 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,542 [WARNING] core.embedder: Text length (722 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,542 [WARNING] core.embedder: Text length (699 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,542 [WARNING] core.embedder: Text length (851 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,543 [WARNING] core.embedder: Text length (530 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,543 [WARNING] core.embedder: Text length (850 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,543 [WARNING] core.embedder: Text length (722 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,543 [WARNING] core.embedder: Text length (846 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,543 [WARNING] core.embedder: Text length (897 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,543 [WARNING] core.embedder: Text length (547 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,543 [WARNING] core.embedder: Text length (865 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,544 [WARNING] core.embedder: Text length (865 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,544 [WARNING] core.embedder: Text length (844 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,544 [WARNING] core.embedder: Text length (844 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,544 [WARNING] core.embedder: Text length (983 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,544 [WARNING] core.embedder: Text length (771 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,544 [WARNING] core.embedder: Text length (780 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,545 [WARNING] core.embedder: Text length (903 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,545 [WARNING] core.embedder: Text length (878 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,545 [WARNING] core.embedder: Text length (844 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,545 [WARNING] core.embedder: Text length (901 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,545 [WARNING] core.embedder: Text length (858 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,545 [WARNING] core.embedder: Text length (869 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,546 [WARNING] core.embedder: Text length (814 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,546 [WARNING] core.embedder: Text length (923 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,546 [WARNING] core.embedder: Text length (933 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,546 [WARNING] core.embedder: Text length (852 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,546 [WARNING] core.embedder: Text length (671 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,546 [WARNING] core.embedder: Text length (856 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,546 [WARNING] core.embedder: Text length (534 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,546 [WARNING] core.embedder: Text length (676 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,546 [WARNING] core.embedder: Text length (664 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,546 [WARNING] core.embedder: Text length (614 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,547 [WARNING] core.embedder: Text length (953 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,547 [WARNING] core.embedder: Text length (589 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,547 [WARNING] core.embedder: Text length (494 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,547 [WARNING] core.embedder: Text length (778 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,548 [WARNING] core.embedder: Text length (590 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,548 [WARNING] core.embedder: Text length (807 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,548 [WARNING] core.embedder: Text length (599 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,548 [WARNING] core.embedder: Text length (566 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,548 [WARNING] core.embedder: Text length (796 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,548 [WARNING] core.embedder: Text length (572 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,548 [WARNING] core.embedder: Text length (752 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,548 [WARNING] core.embedder: Text length (700 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,548 [WARNING] core.embedder: Text length (462 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,548 [WARNING] core.embedder: Text length (710 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,548 [WARNING] core.embedder: Text length (673 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,548 [WARNING] core.embedder: Text length (884 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,549 [WARNING] core.embedder: Text length (471 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,549 [WARNING] core.embedder: Text length (468 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,549 [WARNING] core.embedder: Text length (804 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,549 [WARNING] core.embedder: Text length (853 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,549 [WARNING] core.embedder: Text length (603 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,549 [WARNING] core.embedder: Text length (522 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,549 [WARNING] core.embedder: Text length (919 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,549 [WARNING] core.embedder: Text length (852 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,550 [WARNING] core.embedder: Text length (716 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,550 [WARNING] core.embedder: Text length (550 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,550 [WARNING] core.embedder: Text length (679 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,550 [WARNING] core.embedder: Text length (564 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,550 [WARNING] core.embedder: Text length (609 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,550 [WARNING] core.embedder: Text length (643 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,550 [WARNING] core.embedder: Text length (715 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,550 [WARNING] core.embedder: Text length (626 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,551 [WARNING] core.embedder: Text length (769 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,551 [WARNING] core.embedder: Text length (862 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,551 [WARNING] core.embedder: Text length (647 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,551 [WARNING] core.embedder: Text length (971 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,551 [WARNING] core.embedder: Text length (688 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,551 [WARNING] core.embedder: Text length (518 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,551 [WARNING] core.embedder: Text length (554 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,551 [WARNING] core.embedder: Text length (639 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,551 [WARNING] core.embedder: Text length (580 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,551 [WARNING] core.embedder: Text length (797 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,551 [WARNING] core.embedder: Text length (787 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,551 [WARNING] core.embedder: Text length (787 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,551 [WARNING] core.embedder: Text length (787 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,552 [WARNING] core.embedder: Text length (823 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,552 [WARNING] core.embedder: Text length (462 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,552 [WARNING] core.embedder: Text length (737 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,552 [WARNING] core.embedder: Text length (623 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,552 [WARNING] core.embedder: Text length (846 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,552 [WARNING] core.embedder: Text length (868 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,552 [WARNING] core.embedder: Text length (769 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,552 [WARNING] core.embedder: Text length (857 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,552 [WARNING] core.embedder: Text length (833 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,552 [WARNING] core.embedder: Text length (833 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,552 [WARNING] core.embedder: Text length (695 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,552 [WARNING] core.embedder: Text length (838 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,552 [WARNING] core.embedder: Text length (837 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,552 [WARNING] core.embedder: Text length (933 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,552 [WARNING] core.embedder: Text length (709 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,552 [WARNING] core.embedder: Text length (593 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,552 [WARNING] core.embedder: Text length (724 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,553 [WARNING] core.embedder: Text length (724 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,553 [WARNING] core.embedder: Text length (875 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,553 [WARNING] core.embedder: Text length (875 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,553 [WARNING] core.embedder: Text length (649 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,553 [WARNING] core.embedder: Text length (649 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,553 [WARNING] core.embedder: Text length (649 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,553 [WARNING] core.embedder: Text length (649 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,553 [WARNING] core.embedder: Text length (755 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,553 [WARNING] core.embedder: Text length (765 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,553 [WARNING] core.embedder: Text length (936 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,553 [WARNING] core.embedder: Text length (936 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,553 [WARNING] core.embedder: Text length (853 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,553 [WARNING] core.embedder: Text length (853 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,553 [WARNING] core.embedder: Text length (942 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,553 [WARNING] core.embedder: Text length (943 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,553 [WARNING] core.embedder: Text length (800 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,553 [WARNING] core.embedder: Text length (651 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,553 [WARNING] core.embedder: Text length (923 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,554 [WARNING] core.embedder: Text length (923 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,554 [WARNING] core.embedder: Text length (923 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,554 [WARNING] core.embedder: Text length (923 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,554 [WARNING] core.embedder: Text length (829 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,554 [WARNING] core.embedder: Text length (829 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,554 [WARNING] core.embedder: Text length (828 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,554 [WARNING] core.embedder: Text length (829 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,554 [WARNING] core.embedder: Text length (829 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,554 [WARNING] core.embedder: Text length (822 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,554 [WARNING] core.embedder: Text length (822 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,554 [WARNING] core.embedder: Text length (690 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,554 [WARNING] core.embedder: Text length (496 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,554 [WARNING] core.embedder: Text length (898 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,555 [WARNING] core.embedder: Text length (898 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,555 [WARNING] core.embedder: Text length (898 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,555 [WARNING] core.embedder: Text length (798 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,555 [WARNING] core.embedder: Text length (749 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,555 [WARNING] core.embedder: Text length (785 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,555 [WARNING] core.embedder: Text length (846 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,555 [WARNING] core.embedder: Text length (726 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,555 [WARNING] core.embedder: Text length (708 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,555 [WARNING] core.embedder: Text length (923 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,555 [WARNING] core.embedder: Text length (757 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,555 [WARNING] core.embedder: Text length (996 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,555 [WARNING] core.embedder: Text length (784 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,555 [WARNING] core.embedder: Text length (659 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,556 [WARNING] core.embedder: Text length (1002 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,556 [WARNING] core.embedder: Text length (463 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,556 [WARNING] core.embedder: Text length (815 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,556 [WARNING] core.embedder: Text length (815 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,556 [WARNING] core.embedder: Text length (629 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,556 [WARNING] core.embedder: Text length (866 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,556 [WARNING] core.embedder: Text length (799 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,556 [WARNING] core.embedder: Text length (800 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,556 [WARNING] core.embedder: Text length (897 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,556 [WARNING] core.embedder: Text length (562 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,556 [WARNING] core.embedder: Text length (922 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,556 [WARNING] core.embedder: Text length (922 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,556 [WARNING] core.embedder: Text length (746 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,556 [WARNING] core.embedder: Text length (954 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,556 [WARNING] core.embedder: Text length (925 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,557 [WARNING] core.embedder: Text length (925 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,557 [WARNING] core.embedder: Text length (726 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,557 [WARNING] core.embedder: Text length (921 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,557 [WARNING] core.embedder: Text length (486 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:32:56,557 [INFO] core.embedder: Embedding batch 1/14 (1-32/432)
+2026-12-18 20:32:59,273 [INFO] core.embedder: Embedding batch 2/14 (33-64/432)
+2026-12-18 20:33:01,840 [INFO] core.embedder: Embedding batch 3/14 (65-96/432)
+2026-12-18 20:33:04,502 [INFO] core.embedder: Embedding batch 4/14 (97-128/432)
+2026-12-18 20:33:07,170 [INFO] core.embedder: Embedding batch 5/14 (129-160/432)
+2026-12-18 20:33:09,754 [INFO] core.embedder: Embedding batch 6/14 (161-192/432)
+2026-12-18 20:33:12,481 [INFO] core.embedder: Embedding batch 7/14 (193-224/432)
+2026-12-18 20:33:15,095 [INFO] core.embedder: Embedding batch 8/14 (225-256/432)
+2026-12-18 20:33:17,805 [INFO] core.embedder: Embedding batch 9/14 (257-288/432)
+2026-12-18 20:33:20,584 [INFO] core.embedder: Embedding batch 10/14 (289-320/432)
+2026-12-18 20:33:23,426 [INFO] core.embedder: Embedding batch 11/14 (321-352/432)
+2026-12-18 20:33:26,116 [INFO] core.embedder: Embedding batch 12/14 (353-384/432)
+2026-12-18 20:33:28,914 [INFO] core.embedder: Embedding batch 13/14 (385-416/432)
+2026-12-18 20:33:31,697 [INFO] core.embedder: Embedding batch 14/14 (417-432/432)
+2026-12-18 20:33:34,851 [INFO] core.vector_store: Added 432 chunks to vector store
+2026-12-18 20:33:34,851 [INFO] core.memory_index: memory ingest: 99 记忆/协作状态/dsh-obsidian-plugin.md -> 432 chunks
+2026-12-18 20:33:34,992 [INFO] core.vector_store: Deleted chunks for 07 coding project/dsh-obsidian/docs/evidence-v3.3.9/README.md
+2026-12-18 20:33:34,997 [WARNING] core.embedder: Text length (827 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:33:34,997 [WARNING] core.embedder: Text length (881 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:33:34,997 [WARNING] core.embedder: Text length (544 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:33:34,998 [INFO] core.embedder: Embedding batch 1/1 (1-9/9)
+2026-12-18 20:33:35,989 [INFO] core.vector_store: Added 9 chunks to vector store
+2026-12-18 20:33:35,989 [INFO] core.memory_index: memory ingest: 07 coding project/dsh-obsidian/docs/evidence-v3.3.9/README.md -> 9 chunks
+2026-12-18 20:33:36,131 [INFO] core.vector_store: Deleted chunks for 07 coding project/dsh-obsidian/docs/v3.3.9-首次安装与Windows配置修复任务清单.md
+2026-12-18 20:33:36,134 [WARNING] core.embedder: Text length (606 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:33:36,135 [WARNING] core.embedder: Text length (712 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:33:36,135 [WARNING] core.embedder: Text length (652 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:33:36,135 [INFO] core.embedder: Embedding batch 1/1 (1-10/10)
+2026-12-18 20:33:37,086 [INFO] core.vector_store: Added 10 chunks to vector store
+2026-12-18 20:33:37,086 [INFO] core.memory_index: memory ingest: 07 coding project/dsh-obsidian/docs/v3.3.9-首次安装与Windows配置修复任务清单.md -> 10 chunks
+2026-12-18 20:33:37,239 [INFO] core.vector_store: Deleted chunks for 07 coding project/dsh-obsidian/docs/v3.3.9-首次安装与Windows配置修复设计文档.md
+2026-12-18 20:33:37,246 [WARNING] core.embedder: Text length (751 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:33:37,246 [WARNING] core.embedder: Text length (523 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:33:37,247 [WARNING] core.embedder: Text length (927 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:33:37,247 [WARNING] core.embedder: Text length (677 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:33:37,247 [WARNING] core.embedder: Text length (774 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:33:37,247 [WARNING] core.embedder: Text length (573 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:33:37,247 [WARNING] core.embedder: Text length (609 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:33:37,247 [WARNING] core.embedder: Text length (573 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:33:37,247 [WARNING] core.embedder: Text length (681 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:33:37,247 [WARNING] core.embedder: Text length (482 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:33:37,248 [INFO] core.embedder: Embedding batch 1/1 (1-19/19)
+2026-12-18 20:33:39,155 [INFO] core.vector_store: Added 19 chunks to vector store
+2026-12-18 20:33:39,155 [INFO] core.memory_index: memory ingest: 07 coding project/dsh-obsidian/docs/v3.3.9-首次安装与Windows配置修复设计文档.md -> 19 chunks
+2026-12-18 20:33:39,279 [INFO] core.vector_store: Deleted chunks for 07 coding project/dsh-obsidian/docs/v3.3.9-首次安装与Windows配置修复验收清单.md
+2026-12-18 20:33:39,283 [WARNING] core.embedder: Text length (845 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:33:39,284 [WARNING] core.embedder: Text length (845 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:33:39,284 [WARNING] core.embedder: Text length (734 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:33:39,284 [WARNING] core.embedder: Text length (479 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:33:39,284 [WARNING] core.embedder: Text length (528 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:33:39,284 [WARNING] core.embedder: Text length (882 chars) near or exceeds model max_seq_length (512). Text may be silently truncated.
+2026-12-18 20:33:39,284 [INFO] core.embedder: Embedding batch 1/1 (1-10/10)
+2026-12-18 20:33:40,459 [INFO] core.vector_store: Added 10 chunks to vector store
+2026-12-18 20:33:40,459 [INFO] core.memory_index: memory ingest: 07 coding project/dsh-obsidian/docs/v3.3.9-首次安装与Windows配置修复验收清单.md -> 10 chunks
 Building prefix dict from the default dictionary ...
-2026-12-18 18:44:05,787 [DEBUG] jieba: Building prefix dict from the default dictionary ...
+2026-12-18 20:33:40,596 [DEBUG] jieba: Building prefix dict from the default dictionary ...
 Loading model from cache C:\Users\Lenovo\AppData\Local\Temp\jieba.cache
-2026-12-18 18:44:05,789 [DEBUG] jieba: Loading model from cache C:\Users\Lenovo\AppData\Local\Temp\jieba.cache
-Loading model cost 0.980 seconds.
-2026-12-18 18:44:06,767 [DEBUG] jieba: Loading model cost 0.980 seconds.
+2026-12-18 20:33:40,596 [DEBUG] jieba: Loading model from cache C:\Users\Lenovo\AppData\Local\Temp\jieba.cache
+Loading model cost 0.841 seconds.
+2026-12-18 20:33:41,437 [DEBUG] jieba: Loading model cost 0.841 seconds.
 Prefix dict has been built successfully.
-2026-12-18 18:44:06,768 [DEBUG] jieba: Prefix dict has been built successfully.
-2026-12-18 18:44:11,281 [INFO] core.vector_store: BM25 index built with 2477 documents
-2026-12-18 18:44:11,400 [INFO] core.vector_store: BM25 index saved to D:\Software\Obsidian\90 vector-store\memory_bm25.pkl
+2026-12-18 20:33:41,437 [DEBUG] jieba: Prefix dict has been built successfully.
+2026-12-18 20:33:45,205 [INFO] core.vector_store: BM25 index built with 2488 documents
+2026-12-18 20:33:45,298 [INFO] core.vector_store: BM25 index saved to D:\Software\Obsidian\90 vector-store\memory_bm25.pkl

@@ -1,0 +1,79 @@
+[
+  {
+    "name": "build",
+    "status": "completed",
+    "conclusion": "success",
+    "steps": [
+      {
+        "number": 1,
+        "name": "Set up job",
+        "conclusion": "success"
+      },
+      {
+        "number": 2,
+        "name": "Run actions/checkout@v4",
+        "conclusion": "success"
+      },
+      {
+        "number": 3,
+        "name": "Run actions/setup-node@v4",
+        "conclusion": "success"
+      },
+      {
+        "number": 4,
+        "name": "Run npm ci",
+        "conclusion": "success"
+      },
+      {
+        "number": 5,
+        "name": "Type check (tsc, zero platform dependency)",
+        "conclusion": "success"
+      },
+      {
+        "number": 6,
+        "name": "Review-style checks (eslint-disable pairing + manifest BOM/description)",
+        "conclusion": "success"
+      },
+      {
+        "number": 7,
+        "name": "Store-review simulation (no @types, same view as the Obsidian reviewer)",
+        "conclusion": "success"
+      },
+      {
+        "number": 8,
+        "name": "Run npm run build --if-present",
+        "conclusion": "success"
+      },
+      {
+        "number": 9,
+        "name": "Verify release assets (gate)",
+        "conclusion": "success"
+      },
+      {
+        "number": 10,
+        "name": "Attest build provenance",
+        "conclusion": "success"
+      },
+      {
+        "number": 11,
+        "name": "Create release",
+        "conclusion": "success"
+      },
+      {
+        "number": 21,
+        "name": "Post Run actions/setup-node@v4",
+        "conclusion": "success"
+      },
+      {
+        "number": 22,
+        "name": "Post Run actions/checkout@v4",
+        "conclusion": "success"
+      },
+      {
+        "number": 23,
+        "name": "Complete job",
+        "conclusion": "success"
+      }
+    ]
+  }
+]

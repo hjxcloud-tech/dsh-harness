@@ -1,0 +1,10 @@
+{
+    "repository":  "hjxcloud-tech/dsh-harness",
+    "localCommit":  "e9a6bd97bedbb5a19bb875ee416ed1ce7ec7459d",
+    "remoteMain":  "e9a6bd97bedbb5a19bb875ee416ed1ce7ec7459d",
+    "baseMain":  "f4a2c76b2be8454057dd3f998574360446c0ccf5",
+    "tree":  "f6f22f6f11e56bd8c4c7c1d2d89e02621bc5bf6c",
+    "message":  "fix: v3.3.9 —— 修复首次启用崩溃、安装状态与 Windows 配置",
+    "filesUploaded":  39,
+    "verifiedAt":  "2026-12-18T12:25:03Z"
+}

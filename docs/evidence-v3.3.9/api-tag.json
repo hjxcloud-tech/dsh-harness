@@ -1,0 +1,10 @@
+{
+  "tag": "3.3.9",
+  "tagObject": "79bdd281fa037f59c472cee2cf76d25e1a651cf4",
+  "targetCommit": "e9a6bd97bedbb5a19bb875ee416ed1ce7ec7459d",
+  "taggerDate": "2026-12-18T12:26:16Z",
+  "message": "fix: v3.3.9 —— 修复首次启用崩溃、安装状态与 Windows 配置\n",
+  "tagRef": "refs/tags/3.3.9",
+  "oldRunCancelled": 50294865469,
+  "fixedAt": "2026-12-18T12:26:39.189Z"
+}

@@ -1,0 +1,21 @@
+{
+  "repository": "hjxcloud-tech/dsh-harness",
+  "main": {
+    "ref": "refs/heads/main",
+    "sha": "e9a6bd97bedbb5a19bb875ee416ed1ce7ec7459d"
+  },
+  "tag": {
+    "ref": "refs/tags/3.3.9",
+    "objectSha": "79bdd281fa037f59c472cee2cf76d25e1a651cf4",
+    "type": "tag",
+    "targetCommit": "e9a6bd97bedbb5a19bb875ee416ed1ce7ec7459d",
+    "targetType": "commit",
+    "message": "fix: v3.3.9 —— 修复首次启用崩溃、安装状态与 Windows 配置",
+    "tagger": {
+      "name": "hjxcloud-tech",
+      "email": "hjxcloud@gmail.com",
+      "date": "2026-12-18T12:26:16Z"
+    }
+  },
+  "verifiedAt": "2026-12-18T12:29:06.956Z"
+}
