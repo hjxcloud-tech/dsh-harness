@@ -32,7 +32,7 @@
 - 主仓库 commit `ca733fe9bb1f434eaf92af32a440d9bee82fb6ad`，main 已推 `f127d6a..ca733fe`；annotated tag `3.3.8`（对象 `f3f18cef7811014ed420f869ddb55396eb8ccd00` → commit `ca733fe…`）。
 - Actions run `50258477405`（run_number 119）completed / success；Release `487602464` 非 draft/prerelease，published `2026-12-18T08:39:00Z`。
 - 三资产核验见 `release-assets-verify.txt`、`github-release-3.3.8.json`、`actions-run-50258477405.json`、`remote-refs-3.3.8.json`。
-- 商店：发布后 16:45 初查商店页 Current version 仍为 3.3.7（历史约 30 分钟收录），等待同步为 3.3.8；旧 `hjxcloud-tech/obsidian-releases` fork 按 2026-12-15 确认无需更新。
+- 商店：用户 2026-12-18 17:10 明确不用管 Obsidian 商店；已停止轮询，不纳入本次发布范围；旧 `hjxcloud-tech/obsidian-releases` fork 按 2026-12-15 确认无需更新。
 
 ## 边界
 
