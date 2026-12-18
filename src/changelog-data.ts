@@ -11,6 +11,15 @@ export interface ChangelogEntry {
 
 export const PLUGIN_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.3.8',
+    items: [
+      [
+        '**修复框选/取消框选后 @ 文件链接消失**：聊天输入框含原生文件引用 chip 时，隐式行的自动注入与清除不再把整份草稿重写为纯文本，保留引用链接与正文',
+        '**Fixed @ file links disappearing after selecting and clearing text**: when the composer contains a native file reference chip, automatic BRIDGES line injection and removal now preserve the reference and the rest of the draft instead of rewriting the whole composer as plain text',
+      ],
+    ],
+  },
+  {
     version: '3.3.7',
     items: [
       [

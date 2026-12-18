@@ -68,7 +68,10 @@ jobs:
             --title "$tag" \
             --notes "DeepSeek Harness Obsidian plugin $tag
 
-          What's new in 3.3.7:
+          What's new in 3.3.8:
+          - Fixed @ file links disappearing after selecting and clearing text in Obsidian: automatic BRIDGES line injection and removal now preserve native reference chips and the rest of the draft instead of rewriting the whole composer as plain text
+
+          Earlier in 3.3.7:
           - Adapted to DSH 0.3.0-rc.4 (following rc.3): verified range upper bound and compatibility seam baseline now cover 0.3.0-rc.4
           - Document-name suggestions for @: type a document name after @, or press Space after @ for names with spaces, to search and rank vault text notes by title relevance and insert an exact file mention
           - Fixed bridge link failures caused by an older physical copy: a confirmed older copy is quarantined intact under .dsh-bridge-quarantine beside DSH_HOME and the junction is rebuilt; other occupants, foreign links or permission/IO failures leave the patch untouched with structured reasons, and Bridge status shows requested/actual mode, conflict and backup paths, plus a confirmed Repair bridge link action

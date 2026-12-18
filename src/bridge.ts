@@ -275,6 +275,15 @@ function bridgeClientVaultLines(): string[] {
     '\t\tvar __vaultSpaceKeyBound = false;',
     '\t\tvar __vaultInputSnapshot = null;',
     '\t\tvar __vaultInputActions = null;',
+    // v3.3.8：页面脚本读取最近一次 InputState 快照、走官方 insertText 模型层写入的只读通道。
+    // 快照含 draft（clipboard 投影）/occurrences/draftRev；插入/清除只替换顶部隐式行前缀，
+    // 不经过 setDraft 的“整份重建为纯文本”路径，原生 reference chip 与引文节点因此保留。
+    '\t\tfunction vaultReadInput() { try { return __vaultInputSnapshot } catch (_) { return null } }',
+    '\t\tfunction vaultInsertText(text, span) { try { var a = __vaultInputActions; if (!a || typeof a.insertText !== "function") return false; return !!a.insertText(String(text), span) } catch (_) { return false } }',
+    '\t\ttry {',
+    '\t\t\twindow.__DSH_BRIDGE_GET_INPUT__ = function () { return vaultReadInput() };',
+    '\t\t\twindow.__DSH_BRIDGE_INSERT_TEXT__ = function (text, span) { return vaultInsertText(text, span) };',
+    '\t\t} catch (_) {}',
     '\t\tfunction vaultInputIdentity(snapshot) { return snapshot }',
     '\t\tfunction setVaultState(state) {',
     '\t\t\ttry {',
@@ -706,6 +715,48 @@ export function bridgeScriptSource(): string {
     // 收口：先走定向路径（一次写入、无空态＝不再闪烁）；不成再退回整串重写
     "targeted(function(tr){if(tr==='ok'||tr==='nosep')return finish(true);fullRewrite()})}" +
     "function fillAck(ok,sep,had,note,sd){try{window.parent.postMessage({type:'dsh-fill-ack',ok:!!ok,sep:!!sep,had:!!had,note:note||'',sd:!!sd},'*')}catch(_){}}" +
+    // ---- v3.3.8：富文本草稿保真路径（reference chip / quote / command） ----
+    // 事故：InputActions.setDraft(string) 按公开契约是“整份重建为纯文本”，会 clear 根节点并
+    // 移除 ReferenceChipNode。旧 fill 读 innerText（装饰 chip 只剩 label）后再 setDraft 整份写回，
+    // 于是框选时 chip 已经消失，取消框选只能留下纯文本 label。只跳过 setDraft 也不行：现有 DOM
+    // 定向路径面对首个节点是 chip 时无法插入隐式行（2026-12-18 隔离 E2E 实测）。
+    // 方案：读客户端半的 InputState 快照，用公开的 InputActions.insertText 只替换顶部前缀
+    // （detect 坐标，chip=1 个 U+FFFC；前缀永远是纯文本）。不调用 setDraft / clearAll / fullRewrite，
+    // 失败即封闭（rich-blocked / rich-failed），绝不以“保功能”为名再毁 chip。
+    "function isRichDraft(el,snap){try{if(snap&&snap.occurrences&&snap.occurrences.length>0)return true;" +
+    "return !!(el&&typeof el.querySelector==='function'&&el.querySelector('[data-composer-chip],[data-composer-quote],[data-composer-command]'))}catch(_){return false}}" +
+    // 与 TS 侧 planRichBridgeEdit 同逻辑（parity 由测试兜底）。只用隐式行在顶部（前导空白之外）
+    // 的合法形态；多行 / 非顶部一律 null（失败即封闭）。
+    "function richPlan(draft,line){try{var d=String(draft);var all=d.match(new RegExp(BRIDGE_SRC,'g'))||[];if(all.length>1)return null;" +
+    "var m=BRIDGE_RE.exec(d);var lead=(/^\\s*/.exec(d)||[''])[0];if(m&&m.index!==lead.length)return null;" +
+    "if(line===''){if(!m)return {kind:'same',start:0,end:0,text:'',expected:d};" +
+    "var e=m.index+m[0].length;if(d.charAt(e)==='\\n')e+=1;return {kind:'clear',start:0,end:e,text:'',expected:d.slice(e)}}" +
+    "if(m){var e2=m.index+m[0].length;return {kind:'replace',start:0,end:e2,text:line,expected:line+d.slice(e2)}}" +
+    "return {kind:'insert',start:0,end:lead.length,text:line+'\\n',expected:line+'\\n'+d.slice(lead.length)}}" +
+    "catch(_){return null}}" +
+    "function richFill(el,text,job){" +
+    "function dead(){return !!(job&&job.dead)}" +
+    "var hadFocus=false;try{hadFocus=document.activeElement===el||el.contains(document.activeElement)}catch(_){}" +
+    "var chipsBefore=-1;try{if(typeof el.querySelectorAll==='function')chipsBefore=el.querySelectorAll('[data-composer-chip]').length}catch(_){}" +
+    "var tries=0;" +
+    "function read(){try{return typeof window.__DSH_BRIDGE_GET_INPUT__==='function'?window.__DSH_BRIDGE_GET_INPUT__():null}catch(_){return null}}" +
+    "function ack(ok,note){if(dead())return;var sep=false;try{sep=txtOf(el).indexOf('\\n')>=0}catch(_){};fillAck(ok,sep,hadFocus,note,false)}" +
+    "function attempt(){if(dead())return;var s=read();" +
+    "if(!s||typeof s.draft!=='string'||!Array.isArray(s.occurrences)){ack(false,'rich-blocked');return}" +
+    "try{if(typeof el.querySelector==='function'&&el.querySelector('[data-composer-command]')){ack(false,'rich-blocked');return}}catch(_){}" +
+    "var p=richPlan(s.draft,text);if(!p){ack(false,'rich-blocked');return}" +
+    "if(p.expected===s.draft){ack(true,'same');return}" +
+    "if(typeof window.__DSH_BRIDGE_INSERT_TEXT__!=='function'){ack(false,'rich-blocked');return}" +
+    "var n0=s.occurrences.length;var ids0='';try{ids0=s.occurrences.map(function(o){return o&&o.occurrenceId}).join(',')}catch(_){ids0='!'}" +
+    "var ok=false;try{ok=!!window.__DSH_BRIDGE_INSERT_TEXT__(p.text,{start:p.start,end:p.end,draftRev:s.draftRev})}catch(_){ok=false}" +
+    "if(!ok){if(++tries<=2){setTimeout(attempt,70)}else ack(false,'rich-failed');return}" +
+    "var checks=0;function verify(){if(dead())return;var s2=read();" +
+    "if(!s2||s2.draft!==p.expected){if(checks++<4){setTimeout(verify,80);return}ack(false,'rich-failed');return}" +
+    "var ids2='';try{ids2=(s2.occurrences||[]).map(function(o){return o&&o.occurrenceId}).join(',')}catch(_){ids2='!'}" +
+    "if((s2.occurrences||[]).length!==n0||ids2!==ids0){ack(false,'rich-failed');return}" +
+    "if(chipsBefore>=0){var chipsAfter=-1;try{chipsAfter=el.querySelectorAll('[data-composer-chip]').length}catch(_){}if(chipsAfter<chipsBefore){ack(false,'rich-failed');return}}" +
+    "ack(true,'inserttext')}" +
+    "setTimeout(verify,80)}attempt()}" +
     // ---- v2.8.0（setDraft 设计 P1/P2）：官方模型层写入快路径；v2.8.7 放开"有用户文字"这一道门 ----
     // 为什么需要：官方 `SessionInputShell.actions.setDraft(text)` 走 Lexical **模型层**更新
     // （`editor.update()`），**不要求输入框获得焦点**，因此框选后隐式行可以立即出现，
@@ -767,7 +818,9 @@ export function bridgeScriptSource(): string {
     "function fill(text){var n=0;" +
     "var job={dead:false};if(fillJob){fillJob.dead=true}fillJob=job;" +
     "function go(){if(job.dead)return;var el=pick();" +
-    "if(el){var cur=isField(el)?el.value||'':(el.innerText||el.textContent||'');var merged=mergeFill(cur,text);" +
+    "if(el){var inState=null;try{inState=typeof window.__DSH_BRIDGE_GET_INPUT__==='function'?window.__DSH_BRIDGE_GET_INPUT__():null}catch(_){}" +
+    "if(isRichDraft(el,inState)){richFill(el,text,job);return}" +
+    "var cur=isField(el)?el.value||'':(el.innerText||el.textContent||'');var merged=mergeFill(cur,text);" +
     // v2.5.2 幂等短路：目标文本与当前内容一致时**一个字都不改**。长会话下父页的 selectionchange 会高频重发
     // 同一份草稿，旧版每次都执行"全选→删除→重写"——表现为聊天框持续闪烁（重写期间用户按键被夹在中间还会重复）。
     "if(normWs(cur)===normWs(merged)){fillAck(true,(cur||'').indexOf('\\n')>=0,false,'same');return}" +
@@ -1533,6 +1586,50 @@ export function mergeFillText(existing: string, incoming: string): string {
     .replace(/^\s+|\s+$/g, '')
   if (incoming === '') return rest
   return rest === '' ? incoming : `${incoming}\n${rest}`
+}
+
+/**
+ * v3.3.8 富文本草稿（含 reference chip / quote）的隐式行编辑计划；与页面脚本内联 richPlan 同逻辑
+ * （parity 由测试兜底）。只允许改动文档顶部的隐式行前缀（detect 坐标），不触碰后续 chip 节点。
+ * - 隐式行不在顶部（前导空白之后）或出现多条 → null（调用方 fail-closed，不写）；
+ * - incoming 为空且本来没有隐式行 → kind='same'（不写）；
+ * - incoming 为空且有隐式行 → 清除该行并连带其后的一个换行；
+ * - incoming 非空：无隐式行时在顶部插入（新隐式行 + 换行），有则原地替换（连同前导空白一起清掉）。
+ */
+export interface RichBridgePlan {
+  kind: 'insert' | 'replace' | 'clear' | 'same'
+  start: number
+  end: number
+  /** 写入到 detect span 的替换文本。 */
+  text: string
+  /** 成功后的 InputState.draft 期望值（用于写后复核）。 */
+  expected: string
+}
+
+export function planRichBridgeEdit(draft: string, incoming: string): RichBridgePlan | null {
+  const d = String(draft ?? '')
+  const all = d.match(new RegExp(BRIDGE_LINE_RE.source, 'g')) ?? []
+  if (all.length > 1) return null
+  const m = BRIDGE_LINE_RE.exec(d)
+  const lead = /^\s*/.exec(d)?.[0] ?? ''
+  if (m && m.index !== lead.length) return null
+  if (incoming === '') {
+    if (!m) return { kind: 'same', start: 0, end: 0, text: '', expected: d }
+    let end = m.index + m[0].length
+    if (d.charAt(end) === '\n') end += 1
+    return { kind: 'clear', start: 0, end, text: '', expected: d.slice(end) }
+  }
+  if (m) {
+    const end = m.index + m[0].length
+    return { kind: 'replace', start: 0, end, text: incoming, expected: incoming + d.slice(end) }
+  }
+  return {
+    kind: 'insert',
+    start: 0,
+    end: lead.length,
+    text: `${incoming}\n`,
+    expected: `${incoming}\n${d.slice(lead.length)}`,
+  }
 }
 
 /**

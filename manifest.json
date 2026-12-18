@@ -1,7 +1,7 @@
 {
   "id": "dsh-harness",
   "name": "DeepSeek Harness",
-  "version": "3.3.7",
+  "version": "3.3.8",
   "minAppVersion": "1.7.2",
   "description": "Manage and connect DeepSeek Harness: one-click setup, silent service control, native Web UI, two-way note bridge, active-note editing via @, durable backup and repair.",
   "author": "hjxcloud-tech",

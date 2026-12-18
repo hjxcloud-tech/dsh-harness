@@ -150,6 +150,7 @@ async function main() {
 
   // payload 与生产同源：直接调 buildBridgeMessage，杜绝"格式漂移后探针还在测旧形态"
   const marker = buildBridgeMessage('D:\\deepseek-harness\\notes\\e2e.md', { fromLine: 0, fromCh: 0, toLine: 1, toCh: 2 }, 12)
+  const marker2 = buildBridgeMessage('D:\\deepseek-harness\\notes\\e2e-2.md', { fromLine: 1, fromCh: 0, toLine: 2, toCh: 2 }, 13)
   check('pre-3', '隐式行 payload 由 buildBridgeMessage 生成（与生产同源）', bridgeMod.BRIDGE_LINE_RE.test(marker), marker)
   if (!bridgeMod.BRIDGE_LINE_RE.test(marker)) return report()
 
@@ -462,6 +463,72 @@ window.__e2eFill = function (text) {
     check('H5', '选中候选后 composer 出现 Obsidian 文件 mention/chip', picked.hasTarget === true, pickedRaw)
   } else {
     check('H5', '选中候选后 composer 出现 Obsidian 文件 mention/chip', false, 'H4 未命中，跳过选中')
+  }
+
+  // ── H9-H12（v3.3.8）：@ reference chip 经「框选 → 重选 → 取消框选」保真 ──
+  const readRich = async () => {
+    const raw = await inFrame(`(function(){try{
+      var el=document.querySelector('[contenteditable="true"]');
+      var chips=[].slice.call(document.querySelectorAll('[data-composer-chip]'));
+      var s=(typeof window.__DSH_BRIDGE_GET_INPUT__==='function')?window.__DSH_BRIDGE_GET_INPUT__():null;
+      return JSON.stringify({text:(el&&el.innerText)||'',chips:chips.length,activeIsEditor:!!el&&document.activeElement===el,
+        labels:chips.map(function(c){return (c.innerText||'').trim()}),
+        snap:s?{draft:s.draft,draftRev:s.draftRev,occurrences:(s.occurrences||[]).map(function(o){return {occurrenceId:o.occurrenceId,offset:o.offset,length:o.length,label:o.label,appearance:o.appearance,clipboardText:o.clipboardText}})}:null})
+    }catch(e){return JSON.stringify({err:String(e)})}})()`)
+    try { return JSON.parse(raw) } catch { return { raw } }
+  }
+  const lastRichAck = async () => {
+    const raw = await ev('JSON.stringify((window.__E2E__||{}).msgs||[])')
+    let arr = []; try { arr = JSON.parse(raw) } catch { /* 保持空 */ }
+    return arr.filter((m) => m.type === 'dsh-fill-ack').pop() ?? null
+  }
+  const richBase = await readRich()
+  const richOcc0 = richBase.snap && richBase.snap.occurrences && richBase.snap.occurrences[0]
+  check('H9', '@ 候选插入后是原生 reference chip（chips=1 且 InputState 有 1 个 occurrence）',
+    richBase.chips === 1 && Boolean(richBase.snap) && Array.isArray(richBase.snap.occurrences) && richBase.snap.occurrences.length === 1 && Boolean(richOcc0),
+    JSON.stringify(richBase))
+  if (richBase.chips === 1 && richOcc0) {
+    const baseDraft = richBase.snap.draft
+    await inFrame(`(function(){try{var el=document.querySelector('[contenteditable="true"]');if(el&&document.activeElement===el)el.blur()}catch(_){}})()`)
+    await sleep(200)
+    await ev(`window.__e2eFill(${JSON.stringify(marker)})`)
+    await sleep(1800)
+    const after1 = await readRich()
+    const ack1 = await lastRichAck()
+    const occ1 = after1.snap && after1.snap.occurrences && after1.snap.occurrences[0]
+    check('H10', '框选后：@ chip 保留、隐式行置顶、occurrence offset 平移、未聚焦；ACK inserttext',
+      Boolean(after1.snap) && after1.chips === 1 && after1.activeIsEditor === false && after1.snap.draft === marker + '\n' + baseDraft &&
+      after1.snap.occurrences.length === 1 && Boolean(occ1) && occ1.occurrenceId === richOcc0.occurrenceId &&
+      occ1.offset === richOcc0.offset + marker.length + 1 &&
+      Boolean(ack1) && ack1.ok === true && ack1.note === 'inserttext' && ack1.sd === false && ack1.had === false,
+      JSON.stringify({ ack: ack1, after: after1 }))
+    await ev(`window.__e2eFill(${JSON.stringify(marker2)})`)
+    await sleep(1800)
+    const after2 = await readRich()
+    const ack2 = await lastRichAck()
+    const occ2 = after2.snap && after2.snap.occurrences && after2.snap.occurrences[0]
+    const bridgeCount2 = after2.snap ? (String(after2.snap.draft).match(/BRIDGES is delivering/g) || []).length : -1
+    check('H11', '再次框选只原地替换隐式行（全篇 1 条），chip 与 occurrenceId 保留、未聚焦',
+      Boolean(after2.snap) && after2.chips === 1 && after2.activeIsEditor === false && bridgeCount2 === 1 &&
+      after2.snap.draft === marker2 + '\n' + baseDraft && after2.snap.occurrences.length === 1 && Boolean(occ2) &&
+      occ2.occurrenceId === richOcc0.occurrenceId && occ2.offset === richOcc0.offset + marker2.length + 1 &&
+      Boolean(ack2) && ack2.ok === true && ack2.note === 'inserttext',
+      JSON.stringify({ ack: ack2, after: after2, nBridge: bridgeCount2 }))
+    await ev(`window.__e2eFill('')`)
+    await sleep(1800)
+    const after3 = await readRich()
+    const ack3 = await lastRichAck()
+    const occ3 = after3.snap && after3.snap.occurrences && after3.snap.occurrences[0]
+    check('H12', '取消框选后：@ chip 仍在，InputState.draft 与基线逐字相等，occurrence offset 复原、未聚焦',
+      Boolean(after3.snap) && after3.chips === 1 && after3.activeIsEditor === false && after3.snap.draft === baseDraft &&
+      after3.snap.occurrences.length === 1 && Boolean(occ3) && occ3.occurrenceId === richOcc0.occurrenceId &&
+      occ3.offset === richOcc0.offset &&
+      Boolean(ack3) && ack3.ok === true && ack3.note === 'inserttext',
+      JSON.stringify({ ack: ack3, after: after3 }))
+  } else {
+    check('H10', '框选后：@ chip 保留、隐式行置顶、occurrence offset 平移、未聚焦；ACK inserttext', false, 'H9 未成立，跳过')
+    check('H11', '再次框选只原地替换隐式行（全篇 1 条），chip 与 occurrenceId 保留、未聚焦', false, 'H9 未成立，跳过')
+    check('H12', '取消框选后：@ chip 仍在，InputState.draft 与基线逐字相等，occurrence offset 复原、未聚焦', false, 'H9 未成立，跳过')
   }
 
   // ── H6-H8（v3.3.5）：@ 后按空格 → 引号 token；含空格的文档名仍能推荐并选中 ──

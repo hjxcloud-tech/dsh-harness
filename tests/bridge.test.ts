@@ -28,6 +28,7 @@ import {
   mergeFillText,
   parseBridgeLine,
   parseWikilinks,
+  planRichBridgeEdit,
   PROFILE_MANIFEST_VERSION,
   removeDshFixDisable,
   resolveVaultPath,
@@ -2368,6 +2369,311 @@ describe('v2.8.0 setDraft 快路径（官方模型层写入 ⇒ 框选即出现�
     expect(c).toContain('window.__DSH_BRIDGE_SET_DRAFT__')
     expect(c).toContain('actions.setDraft(String(text)); return true')
     expect(c).toContain('setDraft: ok')
+  })
+})
+
+describe('v3.3.8 富文本草稿保真（@ reference chip 不因框选/取消框选丢失）', () => {
+  const RICH_LINE = '[ BRIDGES is delivering packages for you…… · 12 words · L1:1-L2:3 · D:\\deepseek-harness\\notes\\e2e.md · ]'
+  const RICH_LINE_2 = '[ BRIDGES is delivering packages for you…… · 13 words · L2:1-L2:3 · D:\\deepseek-harness\\notes\\e2e-2.md · ]'
+  const RICH_MENTION = '@"D:\\vault\\note.md"'
+  type RichSpan = { start: number; end: number; draftRev: number }
+  type RichOccurrence = {
+    occurrenceId: number
+    source: string
+    ref: string
+    offset: number
+    length: number
+    label: string
+    appearance: string
+    clipboardText: string
+  }
+  type RichState = { draft: string; draftRev: number; phase: string; occurrences: RichOccurrence[] }
+  type RichAck = Record<string, unknown> & { type?: string; ok?: boolean; note?: string; sd?: boolean; had?: boolean; sep?: boolean }
+  const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+  const lastAck = (sent: Record<string, unknown>[]): RichAck | undefined => sent.filter((m) => m.type === 'dsh-fill-ack').pop() as RichAck | undefined
+
+  function richOccurrence(offset: number, occurrenceId = 1): RichOccurrence {
+    return {
+      occurrenceId,
+      source: 'obsidian',
+      ref: RICH_MENTION,
+      offset,
+      length: RICH_MENTION.length,
+      label: 'note',
+      appearance: 'file',
+      clipboardText: RICH_MENTION,
+    }
+  }
+  function richState(draft: string, offset: number, occurrenceId = 1): RichState {
+    return { draft, draftRev: 6, phase: 'plain', occurrences: [richOccurrence(offset, occurrenceId)] }
+  }
+  function applyRichSpan(state: RichState, text: string, span: RichSpan): void {
+    const delta = text.length - (span.end - span.start)
+    state.draft = state.draft.slice(0, span.start) + text + state.draft.slice(span.end)
+    for (const occurrence of state.occurrences) {
+      if (occurrence.offset >= span.end) occurrence.offset += delta
+    }
+    state.draftRev += 1
+  }
+
+  /**
+   * 模拟真实 Lexical composer 的富文本输入框与客户端半能力位：
+   * - 快照为 InputState 的 draft 投影（含 `@"path"` 全文）与 occurrences；
+   * - `__DSH_BRIDGE_INSERT_TEXT__` 按 span 改模型 draft（等价于真实 insertText 的 CAS 结果）；
+   * - innerText 只有 label（与原故障现场一致），用来证明富文本路径不读它来重写。
+   */
+  function runRich(opts: {
+    state: RichState
+    incoming: string
+    command?: boolean
+    domRich?: boolean
+    chipCount?: number
+    omitRead?: boolean
+    omitInsert?: boolean
+    onInsert?: (text: string, span: RichSpan, state: RichState) => boolean
+  }): {
+    state: RichState
+    calls: Array<{ text: string; span: RichSpan }>
+    sent: Record<string, unknown>[]
+    getFocusCount: () => number
+    getSetDraftCalls: () => number
+  } {
+    const state = opts.state
+    const chipCount = opts.chipCount ?? state.occurrences.length
+    const sent: Record<string, unknown>[] = []
+    const calls: Array<{ text: string; span: RichSpan }> = []
+    const listeners: Record<string, (e: unknown) => void> = {}
+    let focusCount = 0
+    let setDraftCalls = 0
+    const el: Record<string, unknown> = {
+      tagName: 'DIV',
+      isContentEditable: true,
+      disabled: false,
+      offsetParent: {},
+      innerText: 'note\n ',
+      focus() { focusCount += 1 },
+      contains: () => false,
+      querySelector(sel: string) {
+        const wantsCommand = sel.includes('data-composer-command')
+        const wantsOther = sel.includes('data-composer-chip') || sel.includes('data-composer-quote')
+        if (wantsCommand && opts.command === true) return {}
+        if (wantsOther && (opts.domRich ?? true) && chipCount > 0) return {}
+        return null
+      },
+      querySelectorAll(sel: string) {
+        if (sel.includes('data-composer-chip')) return new Array<Record<string, unknown>>(chipCount).fill({})
+        return []
+      },
+    }
+    const parentStub = { postMessage: (m: Record<string, unknown>) => void sent.push(m), focus: () => undefined }
+    const win: Record<string, unknown> = {
+      __DSH_OBSIDIAN_BRIDGE__: undefined,
+      __DSH_EMBED_TOKEN__: '',
+      top: { frameElement: null },
+      parent: parentStub,
+      location: { origin: 'http://127.0.0.1:3199', href: 'http://127.0.0.1:3199/' },
+      addEventListener: (type: string, fn: (e: unknown) => void) => void (listeners[type] = fn),
+      __DSH_BRIDGE_SET_DRAFT__: () => { setDraftCalls += 1; return true },
+    }
+    win.self = win
+    if (opts.omitRead !== true) win.__DSH_BRIDGE_GET_INPUT__ = () => state
+    if (opts.omitInsert !== true) {
+      win.__DSH_BRIDGE_INSERT_TEXT__ = (text: string, span: RichSpan) => {
+        calls.push({ text, span })
+        if (opts.onInsert) return opts.onInsert(text, span, state)
+        applyRichSpan(state, text, span)
+        return true
+      }
+    }
+    const documentStub = {
+      querySelector: (sel: string) => (sel.includes('contenteditable') ? el : null),
+      querySelectorAll: (sel: string) => (sel.includes('contenteditable') ? [el] : []),
+      activeElement: {},
+      addEventListener: () => undefined,
+      body: { addEventListener: () => undefined },
+      getElementById: () => null,
+    }
+    new Function('window', 'document', 'Event', 'location', bridgeScriptSource())(win, documentStub, class {}, win.location)
+    listeners.message?.({ source: parentStub, data: { type: 'dsh-fill-draft', text: opts.incoming } })
+    return { state, calls, sent, getFocusCount: () => focusCount, getSetDraftCalls: () => setDraftCalls }
+  }
+
+  it('planRichBridgeEdit（TS 侧 parity 真值表）：首次插入 / 前导空白 / 顶部替换 / 清除换行 / 同态 / 拒绝非法形态', () => {
+    const base = `${RICH_MENTION} `
+    expect(planRichBridgeEdit(base, RICH_LINE)).toEqual({
+      kind: 'insert', start: 0, end: 0, text: `${RICH_LINE}\n`, expected: `${RICH_LINE}\n${base}`,
+    })
+    expect(planRichBridgeEdit(`\n${base}`, RICH_LINE)).toEqual({
+      kind: 'insert', start: 0, end: 1, text: `${RICH_LINE}\n`, expected: `${RICH_LINE}\n${base}`,
+    })
+    const withLine = `${RICH_LINE}\n${base}`
+    expect(planRichBridgeEdit(withLine, RICH_LINE_2)).toEqual({
+      kind: 'replace', start: 0, end: RICH_LINE.length, text: RICH_LINE_2, expected: `${RICH_LINE_2}\n${base}`,
+    })
+    expect(planRichBridgeEdit(withLine, '')).toEqual({
+      kind: 'clear', start: 0, end: RICH_LINE.length + 1, text: '', expected: base,
+    })
+    expect(planRichBridgeEdit(base, '')).toEqual({ kind: 'same', start: 0, end: 0, text: '', expected: base })
+    expect(planRichBridgeEdit(`hi ${withLine}`, RICH_LINE_2)).toBeNull()
+    expect(planRichBridgeEdit(`${RICH_LINE}\n${RICH_LINE_2}\n${base}`, RICH_LINE_2)).toBeNull()
+  })
+
+  it('源码标记：客户端半暴露 GET_INPUT/INSERT_TEXT；richFill 段不含任何整串覆盖写入或 focus 调用', () => {
+    const c = bridgeClientSource()
+    expect(c).toContain('window.__DSH_BRIDGE_GET_INPUT__ = function () { return vaultReadInput() };')
+    expect(c).toContain('window.__DSH_BRIDGE_INSERT_TEXT__ = function (text, span) { return vaultInsertText(text, span) };')
+    expect(c).toContain('return !!a.insertText(String(text), span)')
+    const s = bridgeScriptSource()
+    expect(s).toContain('function isRichDraft(el,snap)')
+    expect(s).toContain('function richPlan(draft,line)')
+    expect(s).toContain('function richFill(el,text,job)')
+    expect(s).toContain('if(isRichDraft(el,inState)){richFill(el,text,job);return}')
+    const start = s.indexOf('function richFill(el,text,job)')
+    const end = s.indexOf('function trySetDraft(el,cur,line,merged,hadFocus,job)')
+    expect(start).toBeGreaterThan(0)
+    expect(end).toBeGreaterThan(start)
+    const richOnly = s.slice(start, end)
+    expect(richOnly).not.toContain('setDraft')
+    expect(richOnly).not.toContain('clearAll')
+    expect(richOnly).not.toContain('fullRewrite')
+    expect(richOnly).not.toContain('focus()')
+  })
+
+  it('首次注入：只调 insertText([0,0))，保留 chip 与 occurrenceId，ACK inserttext，不抢焦点、不调用 setDraft', async () => {
+    const state = richState(`${RICH_MENTION} `, 0)
+    const r = runRich({ state, incoming: RICH_LINE })
+    await wait(220)
+    expect(r.calls).toEqual([{ text: `${RICH_LINE}\n`, span: { start: 0, end: 0, draftRev: 6 } }])
+    expect(lastAck(r.sent)).toMatchObject({ type: 'dsh-fill-ack', ok: true, note: 'inserttext', sd: false, had: false })
+    expect(state.draft).toBe(`${RICH_LINE}\n${RICH_MENTION} `)
+    expect(state.occurrences).toHaveLength(1)
+    expect(state.occurrences[0]?.occurrenceId).toBe(1)
+    expect(state.occurrences[0]?.offset).toBe(RICH_LINE.length + 1)
+    expect(r.getFocusCount()).toBe(0)
+    expect(r.getSetDraftCalls()).toBe(0)
+  })
+
+  it('重新框选：原地替换隐式行（span 只到旧行尾），chip 与正文不动；取消框选逐字复原', async () => {
+    const state = richState(`${RICH_LINE}\n${RICH_MENTION} `, RICH_LINE.length + 1)
+    const r = runRich({ state, incoming: RICH_LINE_2 })
+    await wait(220)
+    expect(r.calls).toEqual([{ text: RICH_LINE_2, span: { start: 0, end: RICH_LINE.length, draftRev: 6 } }])
+    expect(state.draft).toBe(`${RICH_LINE_2}\n${RICH_MENTION} `)
+    expect(state.occurrences).toHaveLength(1)
+    expect(state.occurrences[0]?.occurrenceId).toBe(1)
+    expect(state.occurrences[0]?.offset).toBe(RICH_LINE_2.length + 1)
+    expect(lastAck(r.sent)).toMatchObject({ ok: true, note: 'inserttext', sd: false })
+    expect(r.getFocusCount()).toBe(0)
+    expect(r.getSetDraftCalls()).toBe(0)
+
+    const cleared = runRich({ state, incoming: '' })
+    await wait(220)
+    expect(cleared.calls).toEqual([{ text: '', span: { start: 0, end: RICH_LINE_2.length + 1, draftRev: 7 } }])
+    expect(state.draft).toBe(`${RICH_MENTION} `)
+    expect(state.occurrences[0]?.occurrenceId).toBe(1)
+    expect(state.occurrences[0]?.offset).toBe(0)
+    expect(lastAck(cleared.sent)).toMatchObject({ ok: true, note: 'inserttext', sd: false })
+    expect(cleared.getSetDraftCalls()).toBe(0)
+  })
+
+  it('幂等：同一隐式行重复下发 / 无隐式行时空串清除 → ACK same，不调用 insertText 或 setDraft', async () => {
+    const state = richState(`${RICH_LINE}\n${RICH_MENTION} `, RICH_LINE.length + 1)
+    const sameLine = runRich({ state, incoming: RICH_LINE })
+    expect(sameLine.calls).toHaveLength(0)
+    expect(lastAck(sameLine.sent)).toMatchObject({ ok: true, note: 'same' })
+    expect(sameLine.getSetDraftCalls()).toBe(0)
+    const noLine = richState(`${RICH_MENTION} `, 0)
+    const sameClear = runRich({ state: noLine, incoming: '' })
+    await wait(30)
+    expect(sameClear.calls).toHaveLength(0)
+    expect(lastAck(sameClear.sent)).toMatchObject({ ok: true, note: 'same' })
+    expect(sameClear.getSetDraftCalls()).toBe(0)
+  })
+
+  it('fail-closed：非顶部/双行/命令 chip/无读快照/无 insertText 能力 → rich-blocked，不调 setDraft、不改模型', () => {
+    const base = `${RICH_MENTION} `
+    const cases = [
+      { label: '非顶部', state: richState(`hi ${RICH_LINE}\n${base}`, 3 + RICH_LINE.length + 1) },
+      { label: '双行', state: richState(`${RICH_LINE}\n${RICH_LINE_2}\n${base}`, RICH_LINE.length + RICH_LINE_2.length + 2) },
+      { label: '命令 chip', state: richState(base, 0), command: true },
+      { label: '无 insertText 能力', state: richState(base, 0), omitInsert: true },
+      { label: '无读快照能力', state: richState(base, 0), omitRead: true },
+    ]
+    for (const c of cases) {
+      const before = c.state.draft
+      const r = runRich({ state: c.state, incoming: RICH_LINE_2, ...c })
+      expect(lastAck(r.sent), c.label).toMatchObject({ ok: false, note: 'rich-blocked', sd: false })
+      expect(r.calls, c.label).toHaveLength(0)
+      expect(r.getSetDraftCalls(), c.label).toBe(0)
+      expect(c.state.draft, c.label).toBe(before)
+    }
+  })
+
+  it('draftRev CAS 失败：重读最新快照后重试（首个 span 用旧 rev，第二个用新 rev），不重放旧 span', async () => {
+    const state = richState(`${RICH_MENTION} `, 0)
+    let attempts = 0
+    const r = runRich({
+      state,
+      incoming: RICH_LINE,
+      onInsert: (text, span, st) => {
+        attempts += 1
+        if (attempts === 1) {
+          st.draftRev += 1
+          return false
+        }
+        applyRichSpan(st, text, span)
+        return true
+      },
+    })
+    await wait(320)
+    expect(attempts).toBe(2)
+    expect(r.calls.map((c) => c.span.draftRev)).toEqual([6, 7])
+    expect(r.calls[1]).toEqual({ text: `${RICH_LINE}\n`, span: { start: 0, end: 0, draftRev: 7 } })
+    expect(state.draft).toBe(`${RICH_LINE}\n${RICH_MENTION} `)
+    expect(lastAck(r.sent)).toMatchObject({ ok: true, note: 'inserttext' })
+    expect(r.getSetDraftCalls()).toBe(0)
+  })
+
+  it('insertText 持续返回 false：最多重试 2 次后 ACK rich-failed，不退回 setDraft / DOM 重写', async () => {
+    const state = richState(`${RICH_MENTION} `, 0)
+    let attempts = 0
+    const r = runRich({
+      state,
+      incoming: RICH_LINE,
+      onInsert: () => { attempts += 1; return false },
+    })
+    await wait(320)
+    expect(attempts).toBe(3)
+    expect(r.calls).toHaveLength(3)
+    expect(lastAck(r.sent)).toMatchObject({ ok: false, note: 'rich-failed', sd: false })
+    expect(state.draft).toBe(`${RICH_MENTION} `)
+    expect(r.getSetDraftCalls()).toBe(0)
+    expect(r.getFocusCount()).toBe(0)
+  })
+
+  it('写后复核失败（draft 未达 expected / occurrenceId 集合变化）：ACK rich-failed，不冒充成功、不调 setDraft', async () => {
+    const stuck = richState(`${RICH_MENTION} `, 0)
+    const r1 = runRich({ state: stuck, incoming: RICH_LINE, onInsert: () => true })
+    await wait(650)
+    expect(r1.calls).toHaveLength(1)
+    expect(lastAck(r1.sent)).toMatchObject({ ok: false, note: 'rich-failed', sd: false })
+    expect(stuck.draft).toBe(`${RICH_MENTION} `)
+    expect(r1.getSetDraftCalls()).toBe(0)
+
+    const lost = richState(`${RICH_MENTION} `, 0)
+    const r2 = runRich({
+      state: lost,
+      incoming: RICH_LINE,
+      onInsert: (text, span, st) => {
+        applyRichSpan(st, text, span)
+        st.occurrences = []
+        return true
+      },
+    })
+    await wait(250)
+    expect(r2.calls).toHaveLength(1)
+    expect(lastAck(r2.sent)).toMatchObject({ ok: false, note: 'rich-failed', sd: false })
+    expect(r2.getSetDraftCalls()).toBe(0)
   })
 })
 
