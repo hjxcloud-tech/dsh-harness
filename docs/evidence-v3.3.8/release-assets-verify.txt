@@ -1,0 +1,30 @@
+v3.3.8 release asset verification (2026-12-18, Asia/Shanghai)
+
+Release: id=487602464 tag=3.3.8 draft=false prerelease=false published=2026-12-18T08:39:00Z
+URL: https://github.com/hjxcloud-tech/dsh-harness/releases/tag/3.3.8
+Actions: run=50258477405 run_number=119 event=push head_branch=3.3.8 head_sha=ca733fe9bb1f434eaf92af32a440d9bee82fb6ad status=completed conclusion=success updated_at=2026-12-18T08:39:06Z
+URL: https://github.com/hjxcloud-tech/dsh-harness/actions/runs/50258477405
+
+main.js (downloaded byte-for-byte via GitHub Release asset API):
+  size=1086073 sha256=ccf48eae14c97ab28877303311b7fb3142b91b7a71525ca0aa1697e8baef485a
+  local repo main.js size=1086073 sha256=ccf48eae14c97ab28877303311b7fb3142b91b7a71525ca0aa1697e8baef485a
+  local installed .obsidian/plugins/dsh-harness/main.js sha256=ccf48eae14c97ab28877303311b7fb3142b91b7a71525ca0aa1697e8baef485a
+  => MATCH (local repo = installed = Release)
+
+manifest.json:
+  Release digest sha256=62b13e3897e83390ba2f1d4e3fe48959d8be2f96aff101cb4e67fbec24d02946 size=348
+  downloaded sha256=62b13e3897e83390ba2f1d4e3fe48959d8be2f96aff101cb4e67fbec24d02946 size=348
+  local repo sha256=62b13e3897e83390ba2f1d4e3fe48959d8be2f96aff101cb4e67fbec24d02946
+  downloaded manifest version=3.3.8; first bytes=123,10,32 (no BOM)
+  => MATCH (local repo = installed = Release)
+
+styles.css:
+  Release digest sha256=c9f31fe23d07c4b8c26e452d90e8662056ca0023258bbd947aae8581759048c6 size=27198
+  downloaded sha256=c9f31fe23d07c4b8c26e452d90e8662056ca0023258bbd947aae8581759048c6 size=27198
+  local repo raw (CRLF) sha256=5552939185f40f0b0a82ddb1dc19700498156661666c4b9e47bb48d821eb9285 size=28168
+  local repo LF-normalized sha256=c9f31fe23d07c4b8c26e452d90e8662056ca0023258bbd947aae8581759048c6
+  => MATCH after the established CRLF→LF normalization (repo stores CRLF; Release asset is LF)
+
+Remote refs (GitHub API):
+  heads/main = ca733fe9bb1f434eaf92af32a440d9bee82fb6ad
+  refs/tags/3.3.8 = f3f18cef7811014ed420f869ddb55396eb8ccd00 (annotated tag object, peel -> ca733fe)

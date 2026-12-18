@@ -1,0 +1,15 @@
+{
+    "main":  {
+                 "sha":  "ca733fe9bb1f434eaf92af32a440d9bee82fb6ad",
+                 "type":  "commit"
+             },
+    "tag":  {
+                "tagger":  "hjxcloud-tech",
+                "ref_object_sha":  "f3f18cef7811014ed420f869ddb55396eb8ccd00",
+                "tagger_email":  "hjxcloud@gmail.com",
+                "peel_commit_sha":  "ca733fe9bb1f434eaf92af32a440d9bee82fb6ad",
+                "type":  "tag",
+                "tagger_date":  "2026-12-18T08:34:48Z",
+                "message":  "fix: v3.3.8 —— 修复框选/取消框选后 @ 文件链接丢失\n"
+            }
+}

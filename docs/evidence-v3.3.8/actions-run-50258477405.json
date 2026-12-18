@@ -1,0 +1,14 @@
+{
+    "id":  50258477405,
+    "name":  "Release obsidian plugin",
+    "run_number":  119,
+    "event":  "push",
+    "head_branch":  "3.3.8",
+    "head_sha":  "ca733fe9bb1f434eaf92af32a440d9bee82fb6ad",
+    "status":  "completed",
+    "conclusion":  "success",
+    "created_at":  "2026-12-18T08:37:33Z",
+    "updated_at":  "2026-12-18T08:39:06Z",
+    "html_url":  "https://github.com/hjxcloud-tech/dsh-harness/actions/runs/50258477405",
+    "run_attempt":  1
+}
