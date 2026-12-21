@@ -6,8 +6,11 @@ import { describe, expect, it } from 'vitest'
 import { DSH_ADAPTED_MAX_TESTED } from '../src/compat'
 import {
   checkDeps,
+  cloneAttemptsFor,
   compareVer,
+  DEFAULT_DSH_REPO_URL,
   DSH_ADAPTED_SPEC,
+  ghProxyMirrorFor,
   gitDirVer,
   installDependency,
   installDsh,
@@ -199,6 +202,32 @@ describe('resolveCliPlan：CLI 安装目标（默认实测上界）', () => {
       mode: 'pinned',
       spec: '@deepseek-ai/dsh@0.2.2-rc.5',
     })
+  })
+})
+
+describe('v3.3.10 镜像地址规范化', () => {
+  const official = 'https://github.com/deepseek-ai/deepseek-harness.git'
+  const mirrored = 'https://gh-proxy.com/https://github.com/deepseek-ai/deepseek-harness.git'
+
+  it('GitHub 直连地址：先直连，再尝试一次 gh-proxy 镜像', () => {
+    expect(cloneAttemptsFor(`  ${official}  `)).toEqual([official, mirrored])
+    expect(ghProxyMirrorFor(official)).toBe(mirrored)
+  })
+
+  it('已是 gh-proxy 镜像或自定义镜像地址：只尝试自身，不再套一层 gh-proxy', () => {
+    expect(cloneAttemptsFor(mirrored)).toEqual([mirrored])
+    expect(ghProxyMirrorFor(mirrored)).toBeNull()
+    const custom = 'https://mirror.example.com/deepseek-harness.git'
+    expect(cloneAttemptsFor(custom)).toEqual([custom])
+    expect(ghProxyMirrorFor(custom)).toBeNull()
+  })
+
+  it('空白地址回退官方仓库；非 URL 不镜像', () => {
+    expect(cloneAttemptsFor('   ')).toEqual([
+      DEFAULT_DSH_REPO_URL,
+      `https://gh-proxy.com/${DEFAULT_DSH_REPO_URL}`,
+    ])
+    expect(ghProxyMirrorFor('git@github.com:deepseek-ai/deepseek-harness.git')).toBeNull()
   })
 })
 
@@ -480,28 +509,6 @@ describe('installDsh', () => {
     rmSync(plain, { recursive: true, force: true })
   })
 
-  it.skipIf(process.platform !== 'win32')('v3.3.9：Windows 桌面版程序目录返回专用提示，不删文件、不触发安装器执行', async () => {
-    const desktopApp = tempDir('dsh-desktop-app-')
-    const cliBin = join(desktopApp, 'resources', 'runtime', 'cli', 'bin')
-    mkdirSync(cliBin, { recursive: true })
-    writeFileSync(join(cliBin, 'dsh.cmd'), '@echo off\r\n')
-    writeFileSync(join(desktopApp, 'DeepSeek Harness.exe'), 'keep-me')
-    let ensureCalled = false
-    const r = await installDsh(desktopApp, {
-      exec: fakeExec({}),
-      ensureNode: async () => {
-        ensureCalled = true
-        return nodeOk()
-      },
-    })
-    expect(r.ok).toBe(false)
-    expect(r.message).toContain('桌面版程序目录')
-    expect(r.message).toContain(desktopApp)
-    expect(ensureCalled).toBe(false)
-    expect(existsSync(join(desktopApp, 'DeepSeek Harness.exe'))).toBe(true)
-    rmSync(desktopApp, { recursive: true, force: true })
-  })
-
   it('空目录（上次克隆残留）会被清理后重试克隆', async () => {
     const target = join(tmpdir(), `dsh-installer-rescue-${Date.now()}`)
     mkdirSync(target) // 空目录 = 残缺克隆残留
@@ -547,6 +554,50 @@ describe('installDsh', () => {
     const r = await installDsh(target, { exec, hasBin: () => false, ensureNode: fakeEnsureNode() })
     expect(r.ok).toBe(true)
     expect(r.dir).toBe(target)
+    rmSync(target, { recursive: true, force: true })
+  })
+
+  it('v3.3.10：设置里已填 gh-proxy 镜像时只尝试该地址一次，不再套娃', async () => {
+    const target = join(tmpdir(), `dsh-installer-custom-mirror-${Date.now()}`)
+    const customMirror = 'https://gh-proxy.com/https://github.com/deepseek-ai/deepseek-harness.git'
+    const customKey = CLONE_PREFIX + customMirror + ' ' + target
+    const { exec, calls } = recordingExec(
+      {
+        [customKey]: { ok: true, out: '' },
+        [`-C ${target} install`]: { ok: true, out: '' },
+        [`-C ${target} run build`]: { ok: true, out: '' },
+        [cliInstallKey(ADAPTED_SPEC)]: { ok: true, out: '' },
+        '--version': { ok: true, out: DSH_ADAPTED_MAX_TESTED },
+      },
+      { before: (key) => { if (key === customKey) writeFakeRepo(target) } },
+    )
+    const r = await installDsh(target, {
+      exec,
+      hasBin: () => false,
+      ensureNode: fakeEnsureNode(),
+      cloneUrl: customMirror,
+    })
+    expect(r.ok).toBe(true)
+    expect(calls.filter((c) => c.key.startsWith('clone ')).map((c) => c.key)).toEqual([customKey])
+    expect(calls.some((c) => c.key.includes('gh-proxy.com/https://gh-proxy.com/'))).toBe(false)
+    rmSync(target, { recursive: true, force: true })
+  })
+
+  it('v3.3.10：自定义镜像失败时只尝试一次，并给出不重复改写的提示', async () => {
+    const target = join(tmpdir(), `dsh-installer-custom-mirror-fail-${Date.now()}`)
+    const customMirror = 'https://mirror.example.com/deepseek-harness.git'
+    const customKey = CLONE_PREFIX + customMirror + ' ' + target
+    const { exec, calls } = recordingExec({ [customKey]: { ok: false, err: 'mirror down' } })
+    const r = await installDsh(target, {
+      exec,
+      hasBin: () => false,
+      ensureNode: fakeEnsureNode(),
+      cloneUrl: customMirror,
+    })
+    expect(r.ok).toBe(false)
+    expect(r.message).toContain('未自动改写')
+    expect(r.message).not.toContain('gh-proxy')
+    expect(calls.filter((c) => c.key.startsWith('clone ')).length).toBe(1)
     rmSync(target, { recursive: true, force: true })
   })
 

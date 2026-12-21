@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { installModeFor, migrateBridgeMode, normalizeBridgeInputMode } from '../src/bridge-mode'
+import {
+  bridgeInteractionMigrationNeeded,
+  installModeFor,
+  migrateBridgeMode,
+  normalizeBridgeInputMode,
+  normalizeBridgeInteractionSettings,
+} from '../src/bridge-mode'
 import { DEFAULT_SERVICE_HOST, endpointFromSettings } from '../src/service-endpoint'
 
 describe('migrateBridgeMode（旧布尔 → 三选项迁移）', () => {
@@ -18,6 +24,54 @@ describe('migrateBridgeMode（旧布尔 → 三选项迁移）', () => {
     expect(migrateBridgeMode(undefined)).toBeNull()
     expect(migrateBridgeMode('xxx')).toBeNull()
     expect(migrateBridgeMode(42)).toBeNull()
+  })
+})
+
+describe('v3.3.10 桥接交互设置拆分（旧 bridgeToObsidian → selectionSendMode + openLinksInObsidian）', () => {
+  it('旧 off 同时关闭选区发送与打开链接；旧布尔 false 同义', () => {
+    for (const legacy of ['off', false]) {
+      expect(normalizeBridgeInteractionSettings({ bridgeToObsidian: legacy })).toEqual({
+        selectionSendMode: 'off',
+        openLinksInObsidian: false,
+      })
+    }
+  })
+  it('旧 auto/rightClick/true 保留发送模式并保持打开链接', () => {
+    expect(normalizeBridgeInteractionSettings({ bridgeToObsidian: 'auto' })).toEqual({
+      selectionSendMode: 'auto',
+      openLinksInObsidian: true,
+    })
+    expect(normalizeBridgeInteractionSettings({ bridgeToObsidian: 'rightClick' })).toEqual({
+      selectionSendMode: 'rightClick',
+      openLinksInObsidian: true,
+    })
+    expect(normalizeBridgeInteractionSettings({ bridgeToObsidian: true })).toEqual({
+      selectionSendMode: 'auto',
+      openLinksInObsidian: true,
+    })
+  })
+  it('新字段优先于旧字段：可单独关闭自动发送而仍打开链接', () => {
+    expect(
+      normalizeBridgeInteractionSettings({
+        bridgeToObsidian: 'off',
+        selectionSendMode: 'rightClick',
+        openLinksInObsidian: true,
+      }),
+    ).toEqual({ selectionSendMode: 'rightClick', openLinksInObsidian: true })
+  })
+  it('全新缺省：auto + 打开链接；脏值回落缺省', () => {
+    expect(normalizeBridgeInteractionSettings({})).toEqual({ selectionSendMode: 'auto', openLinksInObsidian: true })
+    expect(normalizeBridgeInteractionSettings({ selectionSendMode: 'xxx', openLinksInObsidian: 'yes' })).toEqual({
+      selectionSendMode: 'auto',
+      openLinksInObsidian: true,
+    })
+  })
+  it('只有旧字段或脏值才需要写盘迁移，全新安装不额外写盘', () => {
+    expect(bridgeInteractionMigrationNeeded({})).toBe(false)
+    expect(bridgeInteractionMigrationNeeded({ selectionSendMode: 'auto', openLinksInObsidian: true })).toBe(false)
+    expect(bridgeInteractionMigrationNeeded({ bridgeToObsidian: 'auto' })).toBe(true)
+    expect(bridgeInteractionMigrationNeeded({ selectionSendMode: 'bad' })).toBe(true)
+    expect(bridgeInteractionMigrationNeeded({ openLinksInObsidian: 'yes' })).toBe(true)
   })
 })
 

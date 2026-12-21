@@ -1,12 +1,12 @@
 import { App, Notice, PluginSettingTab, Setting, setIcon } from 'obsidian'
-import { defaultCandidates, locateDshRepoDir } from './detector'
+import { dshRepoCandidates, locateDshRepoDir } from './detector'
 import { seamLineFor } from './compat-diff'
 import { DEFAULT_DSH_REPO_URL } from './installer'
 import { BridgeInfoModal } from './bridge-info-modal'
 import { InstallProgressModal } from './install-progress-modal'
 import { MobileAccessHelpModal, MobileAccessIntroModal, MobileAccessResetModal } from './mobile-access-modal'
 import { applyLocale, t, type LanguageSetting } from './i18n'
-import { type BridgeInputMode, type BridgeToObsidianMode } from './bridge-mode'
+import { type BridgeInputMode, type SelectionSendMode } from './bridge-mode'
 import { isReservedProfile, normalizeProfile, nonWebProfileInCommand, VALID_PROFILE_RE } from './profile'
 import { DEFAULT_SERVICE_HOST, endpointFromSettings, endpointLabel, hasTlsFlagsInCommand, hostFlagInCommand, httpsSwitchNeedsPair, isLoopbackHost, normalizeServiceHost, tlsErrorKind, type ServiceScheme } from './service-endpoint'
 import { DEFAULT_UPDATE_CHANNEL, normalizeUpdateChannel, type UpdateChannel } from './updater'
@@ -66,10 +66,13 @@ export interface DshPluginSettings {
   updateMirrorUrl: string
   /** 插件界面语言：auto 跟随 Obsidian / zh / en。 */
   language: LanguageSetting
-  /** 发送选中文字后自动打开 DSH 面板。 */
-  openPanelOnSend: boolean
-  /** 开启「DSH 聊天框 → Obsidian」桥接模式（三选项：取消 / 自动发送 / 右键发送）。 */
-  bridgeToObsidian: BridgeToObsidianMode
+  /**
+   * v3.3.10：选区发送（Obsidian → DSH）三选项：off 关闭 / auto 自动发送 / rightClick 仅右键或命令发送。
+   * 旧字段名 `bridgeToObsidian` 方向标反，升级时自动迁移（见 bridge-mode.ts）。
+   */
+  selectionSendMode: SelectionSendMode
+  /** v3.3.10：DSH → Obsidian 的打开动作开关（库内路径、[[双链]]、改动文件与产物卡片）。 */
+  openLinksInObsidian: boolean
   /**
    * v3.2.0：桥接总开关。关闭后不写入桥接补丁、不注入脚本，并摘除当前 profile 的桥接条目；
    * 框选发送、当前笔记关联、DSH→Obsidian 跳转与快捷键透传均不可用。
@@ -132,8 +135,8 @@ export const DEFAULT_SETTINGS: DshPluginSettings = {
   installUrl: DEFAULT_DSH_REPO_URL,
   updateMirrorUrl: '',
   language: 'auto',
-  openPanelOnSend: true,
-  bridgeToObsidian: 'auto',
+  selectionSendMode: 'auto',
+  openLinksInObsidian: true,
   bridgeEnabled: true,
   activeFileContext: false,
   activeFileContextMigratedOff: true,
@@ -287,7 +290,9 @@ export class DshSettingTab extends PluginSettingTab {
     const diagCard = addCard(addSection('settings.diag.title'))
 
     // 已有 DSH 时自动填入检测到的安装目录（仅当设置为空）
-    const detectedDir = locateDshRepoDir(defaultCandidates(this.plugin.settings.startupCwd))
+    const detectedDir = locateDshRepoDir(
+      dshRepoCandidates(this.plugin.settings.startupCwd, this.plugin.settings.installDir),
+    )
     if (!this.plugin.settings.installDir && detectedDir) {
       this.plugin.settings.installDir = detectedDir
       void this.plugin.saveSettings()
@@ -720,7 +725,41 @@ export class DshSettingTab extends PluginSettingTab {
         }),
       )
 
-    // 快捷键透传（光标在 iframe 内时仍可触发 Obsidian 全局快捷键；遍历 Obsidian 当前快捷键设置）
+    // v3.3.10：交互按方向呈现，不再用方向相反的旧标题。
+    // 1) Obsidian → DSH：选区发送（三选项：关闭 / 自动发送 / 仅右键或命令发送）。
+    new Setting(bridgeInteractCard)
+      .setName(t('settings.bridge.selectionSend.title'))
+      .setDesc(t('settings.bridge.selectionSend.desc'))
+      .setClass('dsh-bridge-mode-row')
+      .setDisabled(!bridgeEnabled)
+      .addDropdown((dd) =>
+        dd
+          .addOption('off', t('settings.bridge.selectionSend.off'))
+          .addOption('auto', t('settings.bridge.selectionSend.auto'))
+          .addOption('rightClick', t('settings.bridge.selectionSend.rightClick'))
+          .setValue(this.plugin.settings.selectionSendMode)
+          .onChange(async (v) => {
+            this.plugin.settings.selectionSendMode = v as SelectionSendMode
+            await this.plugin.saveSettings()
+            // 模式变更后同步选区监听注册（仅 auto 且面板已开才注册）
+            this.plugin.syncAutoSendRegistration()
+          }),
+      )
+
+    // 2) DSH → Obsidian：点击库内路径/双链/改动与产物卡片时在 Obsidian 打开（与选区发送相互独立）。
+    new Setting(bridgeInteractCard)
+      .setName(t('settings.bridge.openLinks.title'))
+      .setDesc(t('settings.bridge.openLinks.desc'))
+      .setClass('dsh-bridge-status-row')
+      .setDisabled(!bridgeEnabled)
+      .addToggle((tEl) =>
+        tEl.setValue(this.plugin.settings.openLinksInObsidian).onChange(async (v) => {
+          this.plugin.settings.openLinksInObsidian = v
+          await this.plugin.saveSettings()
+        }),
+      )
+
+    // 3) 快捷键：光标在 DSH 面板内时是否透传 Obsidian 全局快捷键（编辑键留在 DSH 内）。
     new Setting(bridgeInteractCard)
       .setName(t('settings.passthrough.title'))
       .setDesc(t('settings.passthrough.desc'))
@@ -732,38 +771,6 @@ export class DshSettingTab extends PluginSettingTab {
           await this.plugin.saveSettings()
           void this.plugin.refreshView?.()
         }),
-      )
-
-    // 桥接：Obsidian → DSH 聊天框（框选文字右键发送）
-    new Setting(bridgeInteractCard)
-      .setName(t('settings.send.openPanel.title'))
-      .setDesc(t('settings.send.openPanel.desc'))
-      .setDisabled(!bridgeEnabled)
-      .addToggle((tEl) =>
-        tEl.setValue(this.plugin.settings.openPanelOnSend).onChange(async (v) => {
-          this.plugin.settings.openPanelOnSend = v
-          await this.plugin.saveSettings()
-        }),
-      )
-
-    // 桥接：DSH 聊天框 → Obsidian（三选项：取消 / 自动发送 / 右键发送；删除原「附带来源标签」开关——来源信息由隐式行统一承载）
-    new Setting(bridgeInteractCard)
-      .setName(t('settings.bridge.toObsidian.title'))
-      .setDesc(t('settings.bridge.toObsidian.desc'))
-      .setClass('dsh-bridge-mode-row')
-      .setDisabled(!bridgeEnabled)
-      .addDropdown((dd) =>
-        dd
-          .addOption('off', t('settings.bridge.toObsidian.off'))
-          .addOption('auto', t('settings.bridge.toObsidian.auto'))
-          .addOption('rightClick', t('settings.bridge.toObsidian.rightClick'))
-          .setValue(this.plugin.settings.bridgeToObsidian)
-          .onChange(async (v) => {
-            this.plugin.settings.bridgeToObsidian = v as BridgeToObsidianMode
-            await this.plugin.saveSettings()
-            // 模式变更后同步选区监听注册（仅 auto 且面板已开才注册）
-            this.plugin.syncAutoSendRegistration()
-          }),
       )
 
     // v2.8.3：删掉「填充写入方式」下拉开关（用户指示）。

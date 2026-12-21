@@ -616,17 +616,45 @@ export async function wipeDshRuntime(home: string): Promise<string[]> {
   return removed
 }
 
+/** npm ls -g --json 的输出是否包含官方 DSH 全局包。v3.3.10 纯函数，供单测与卸载复核。 */
+export function npmGlobalHasDshOutput(out: string): boolean {
+  try {
+    const parsed = JSON.parse(out) as { dependencies?: Record<string, unknown> }
+    return parsed.dependencies?.['@deepseek-ai/dsh'] !== undefined
+  } catch {
+    return false
+  }
+}
+
+/**
+ * v3.3.10：按 npm 自己的全局前缀查询是否安装了 @deepseek-ai/dsh。
+ * 旧实现用 PATH 上是否有 `dsh` 来判断「装没装全局 CLI」：没有 PATH shim 时漏删，
+ * PATH 的 dsh 来自其它包/管理器时又会误称已卸载。这里直接问 npm，不猜 PATH。
+ */
+export async function hasNpmGlobalDsh(exec: typeof execFile = execFile): Promise<boolean> {
+  const r = await run(exec, 'npm', ['ls', '-g', '--depth=0', '@deepseek-ai/dsh', '--json'], 60000)
+  return npmGlobalHasDshOutput(r.out)
+}
+
 /**
  * 卸载全局 CLI dsh（npm uninstall -g @deepseek-ai/dsh）。
- * dsh 未安装则跳过；卸载失败非阻断（重装会重新装 @latest）。返回提示文案。
+ * v3.3.10：卸载前后都按 npm 包清单核实；不删其它管理器（pnpm/桌面版/第三方）提供的 dsh，
+ * 若卸载后 PATH 仍有 dsh 会如实提示，而不是谎称已卸载干净。
+ * @param probe Npm 全局包探测（测试可注入；缺省走 hasNpmGlobalDsh(exec)）。
  */
 export async function uninstallGlobalCli(
   exec: typeof execFile = execFile,
   hasBinFn: (name: string) => boolean = hasBin,
+  probe?: () => Promise<boolean>,
 ): Promise<string> {
-  if (!hasBinFn('dsh')) return t('cleanup.cliSkipped')
+  const npmHasDsh = probe ?? (() => hasNpmGlobalDsh(exec))
+  if (!(await npmHasDsh())) {
+    return hasBinFn('dsh') ? t('cleanup.cliSkippedOther') : t('cleanup.cliSkipped')
+  }
   const r = await run(exec, 'npm', ['uninstall', '-g', '@deepseek-ai/dsh', '--no-fund', '--no-audit'], 120000)
-  return r.ok ? t('cleanup.cliDone') : t('cleanup.cliFail', { err: r.err || t('err.unknown') })
+  if (!r.ok) return t('cleanup.cliFail', { err: r.err || t('err.unknown') })
+  if (await npmHasDsh()) return t('cleanup.cliStillPresent')
+  return hasBinFn('dsh') ? t('cleanup.cliDoneOtherRemains') : t('cleanup.cliDone')
 }
 
 /**

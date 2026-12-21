@@ -11,9 +11,9 @@
 
 > **Status: released** · **Desktop only** (Windows / macOS / Linux preview) · [English](#en) · [中文](#zh)
 
-**DeepSeek Harness in Obsidian: embedded DSH Web UI, local service control, and a two-way vault bridge.**
+**DSH for Obsidian: embedded native DSH Web UI, integrated DSH management, and two-way DSH–Obsidian bridging for text, files, shortcuts, and more.**
 
-**在 Obsidian 里使用 DeepSeek Harness（DSH）：内嵌原生 Web UI，托管本机服务，双向桥接笔记。**
+**DSH for Obsidian：内嵌原生 Web UI，整合DSH管理功能，实现DSH-OB 文字、文件、快捷键等双向桥接。**
 
 ---
 
@@ -21,17 +21,22 @@
 
 ## English
 
-DeepSeek Harness for Obsidian is a desktop plugin that embeds [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) in Obsidian, manages the local service, and connects notes to DSH through official extension points without modifying DSH source.
+DSH for Obsidian is a desktop plugin that embeds the native [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) Web UI in Obsidian, integrates DSH management (install, service, updates, backup), and bridges text, files, shortcuts, and more between Obsidian and DSH — without modifying DSH source.
 
 ### Features
-- **One-click setup** — installs or detects DSH, prepares a matching Node runtime, installs missing git/pnpm, and shows progress. Mirror fallbacks cover blocked official sources.
-- **Service control** — silent background start, auto-start and optional detached mode, one-click restart/stop/reconnect, custom endpoints, HTTPS, and optional LAN phone access.
-- **Native DSH Web UI** — the real DSH interface embedded in Obsidian with theme-following styling and 0.5×–2.0× zoom.
-- **Vault-aware notes** — **Associate the current note** is **off** by default. On: the session connected to the Obsidian panel gets one line with the current note's absolute path (never the body), which may also appear during unrelated tasks in that session. Off: no standing context; the path is supplied on demand for selection sends, `@` references, or messages that explicitly say 当前笔记/当前文件 (current note/current file) — vague references may not resolve. The vault write grant is separate and enforced by the sandbox.
-- **@ document recommendations** — type `@` to see the current and open notes, then type a document name. Press Space after `@` (`@ 文档名`) for names containing spaces, or continue typing names with spaces. Suggestions search all vault text notes and rank title matches ahead of path-only matches. Picking inserts a native `@"absolute path"` file mention. Only titles and paths go to the local DSH page, never note bodies. The current note stays first when the menu opens, even with auto-association off.
-- **Two-way bridge** — a note selection sent to DSH carries its file path, line/column and word count, not the selected text, so DSH reads and edits the file itself. DSH file paths and artifact cards in the vault open in Obsidian. A master switch and details dialog make the bridge's scope and effects visible.
-- **Backup, repair and diagnostics** — durable one-click backup, repair from a chosen backup with a safety copy first, an explicit stop for current-port or all DSH processes, and silent compatibility/startup diagnostics.
-- **Profiles, updates and isolation** — per-profile bridge and port, optional isolated `DSH_HOME`, official-release update channels (stable / rc & beta / alpha), and no silent updates.
+
+**DSH Manager**
+- **One-click setup** — detects an existing DSH or installs it with the matching Node, git, and pnpm prepared.
+- **Service control** — silent start, auto-start, detached mode, restart/stop/reconnect, custom endpoints, HTTPS, and optional LAN access.
+- **Updates and isolation** — per-profile bridge and port, optional isolated `DSH_HOME`, official-release update channels, and no silent updates.
+- **Backup, repair and diagnostics** — durable backups, repair from a chosen backup with a safety copy first, and startup/compatibility diagnostics.
+
+**Connector**
+- **Native DSH Web UI** — the real DSH interface embedded in Obsidian, theme-following, with 0.5×–2.0× zoom.
+- **Text and selections** — a selection sends its path, line/column and word count to the DSH composer (never the selected text); choose auto-send, right-click/command only, or off.
+- **Notes and files** — `@` recommends notes, the current note can be associated as context, and DSH vault paths, `[[wikilinks]]`, changed-file cards and artifact cards open in Obsidian.
+- **Shortcuts** — Obsidian global shortcuts still work while focus is inside the DSH panel; editing keys stay in DSH.
+- **Scope and permissions** — a bridge master switch and separate open/write permissions; only the session connected to the panel is affected, expiring about 10 seconds after disconnect.
 
 ### Requirements & install
 - Obsidian **desktop v1.7.2+**. Windows and macOS are supported; Linux is a preview.
@@ -59,7 +64,9 @@ DeepSeek Harness for Obsidian is a desktop plugin that embeds [DeepSeek Harness]
 | Startup command / working directory | empty | Empty lets the plugin build the command from the endpoint above. Custom values keep your arguments; only missing `--host` / `--tls-cert` / `--tls-key` are appended. Repo mode uses the repo directory |
 | DSH updates | official releases | Check at most once per 24h on the chosen channel (stable only / official releases incl. rc & beta / include alpha). Only official GitHub releases are offered; nothing installs silently |
 | Bridge master switch | on | Turns the bridge off after listing the features you lose. “Rewrite” reinstalls bridge files; restart DSH afterwards |
-| Two-way bridge | on / auto-send | Selection → DSH chat; DSH artifacts → Obsidian (cancel / auto-send / right-click send) |
+| Selection send (Obsidian → DSH) | auto-send | Auto-send, right-click/command only, or off. Sends the selection’s path, line/column and word count, never the text |
+| Open DSH files (DSH → Obsidian) | on | Clicking a vault path, `[[wikilink]]`, changed-file card or artifact card in DSH opens it in Obsidian |
+| Shortcut passthrough | on | Obsidian global shortcuts work while focus is inside the DSH panel; editing keys stay in DSH. Restart DSH after changing |
 | Auto-associate current note | off | On: the connected session keeps the current note's absolute path (never the body); may distract unrelated tasks. Off: no standing context — on-demand only for selections, `@` references, or messages explicitly naming 当前笔记/当前文件 (current note/current file); vague references may not resolve. `@` still recommends the current note first |
 | Allow DSH to write this vault | on | Grants the connected DSH session a vault write root for DSH file tools only, not terminals or subprocesses. Turn off to use DSH's default permissions |
 | Remote access | buttons | In the Service endpoint card: generates a local HTTPS certificate, fills the LAN address/certificate/key, writes `rootCA.pem` to the Desktop, and trusts it for the current Windows user. Reuses the current port. Keep the computer awake while a phone is connected. Reset restores 127.0.0.1 / http / empty paths and reloads the panel; certificate files and installed trust remain |
@@ -108,17 +115,22 @@ Thanks to the [DeepSeek](https://github.com/deepseek-ai/deepseek-harness) and [O
 
 ## 中文
 
-DeepSeek Harness for Obsidian 是一个桌面插件：在 Obsidian 内嵌 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH），托管本机服务，并通过 DSH 官方扩展点连接笔记与 DSH；不修改 DSH 源码。
+DSH for Obsidian 是一个桌面插件：在 Obsidian 内嵌 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）原生 Web UI，整合 DSH 安装、服务、更新、备份等管理功能，并实现 Obsidian 与 DSH 之间的文字、文件、快捷键等双向桥接；不修改 DSH 源码。
 
 ### 功能
-- **一键配置**：安装或识别 DSH、准备匹配的 Node、补齐 git/pnpm，并显示进度；官方源受阻时可走镜像。
-- **服务管理**：静默后台启动，支持自动启动、进程独立常驻、一键重启/结束/重连，自定义服务端点、HTTPS 与可选的局域网手机访问。
+
+**DSH 管理器**
+- **一键配置**：识别已有 DSH；未安装时备好匹配的 Node、git 与 pnpm，并安装 DSH。
+- **服务管理**：静默启动、自动启动、独立常驻、重启/结束/重连、自定义端点、HTTPS 与可选局域网访问。
+- **更新与隔离**：每个 Profile 的桥接与端口、可选独立 `DSH_HOME`、官方发布更新通道，绝不静默安装。
+- **备份、修复与诊断**：一键持久备份、从选定备份修复（先留安全备份）、启动与适配诊断。
+
+**连接器**
 - **原生 DSH Web UI**：在 Obsidian 中嵌入真实 DSH 界面，外观跟随主题，支持 0.5×–2.0× 缩放。
-- **当前笔记关联**：开启时，仅面板当前连接的 DSH 会话常驻当前笔记的绝对路径（不传正文），同会话的无关任务也可能看到这一行；关闭时不常驻，只在选区发送、`@` 引用，或消息明确提到「当前笔记/当前文件」时按需提供路径，模糊指代可能无法识别。Vault 写入权限独立控制，并由 sandbox 实际执行。
-- **@ 文档推荐**：输入 `@` 会先列出当前笔记与已打开笔记，随后可直接输入文档名；也可在 `@` 后按空格（`@ 文档名`）或继续输入含空格的文档名。候选会搜索全库文本笔记，标题匹配排在仅路径匹配之前；选中即插入原生 `@"绝对路径"` 文件引用。只有标题和路径会发往本机 DSH 页面，不传正文。自动关联关闭时，菜单打开仍优先推荐当前笔记。
-- **双向桥接**：框选笔记发送给 DSH 时携带文件路径、行列与字数，不发送选中原文，由 DSH 自行读取和编辑文件。DSH 在 Vault 内的文件路径、改动文件和产物卡片可在 Obsidian 中打开。总开关与说明弹窗明确展示桥接的影响范围。
-- **备份、修复与诊断**：持久的一键全量备份、从选定备份修复（先留安全备份）、显式结束当前端口或全部 DSH 进程，以及静默的适配与启动耗时诊断。
-- **Profile、更新与隔离**：每个 Profile 独立端口和桥接，可设置独立的 `DSH_HOME`；更新通道分为仅正式版、官方发布（含 rc 与 beta）和含 alpha，只接受官方 Release，绝不静默安装。
+- **文字与选区**：框选后把路径、行列与字数填入 DSH 聊天框（不传原文）；可选自动发送、仅右键/命令或关闭。
+- **笔记与文件**：`@` 推荐笔记；可关联当前笔记作为上下文；DSH 中的库内路径、`[[双链]]`、改动文件卡片与产物卡片在 Obsidian 打开。
+- **快捷键**：光标在 DSH 面板内时 Obsidian 全局快捷键仍可用；编辑键留在 DSH。
+- **作用域与权限**：桥接总开关、独立的打开/写入权限；只对面板当前连接的会话生效，断开约 10 秒后失效。
 
 ### 环境要求与安装
 - Obsidian **桌面版 v1.7.2+**；支持 Windows 与 macOS，Linux 为预览支持。
@@ -146,7 +158,9 @@ DeepSeek Harness for Obsidian 是一个桌面插件：在 Obsidian 内嵌 [DeepS
 | 启动命令 / 工作目录 | 空 | 留空由插件按上面的端点生成命令；填写后保留你的参数，只补缺失的 `--host` / `--tls-cert` / `--tls-key`。仓库模式的工作目录为仓库目录 |
 | DSH 更新 | 跟随官方发布 | 最多每 24 小时检查一次；通道为仅正式版 / 跟随官方发布（含 rc、beta）/ 含 alpha。只提示官方 GitHub Release，绝不静默安装 |
 | 桥接总开关 | 开 | 关闭前弹窗列出会失去的功能；「重新写入」重装桥接文件，之后需重启 DSH |
-| 双向桥接 | 开 / 自动发送 | 笔记框选 → DSH 聊天框；DSH 产物 → Obsidian（取消 / 自动发送 / 右键发送） |
+| 选区发送（Obsidian → DSH） | 自动发送 | 自动发送 / 仅右键或命令 / 关闭；只传路径、行列与字数，不传原文 |
+| 打开 DSH 文件（DSH → Obsidian） | 开 | 点击 DSH 中的库内路径、`[[双链]]`、改动文件卡片或产物卡片，在 Obsidian 打开 |
+| 快捷键透传 | 开 | 光标在 DSH 面板内时 Obsidian 全局快捷键仍可用；编辑键留在 DSH。修改后需重启 DSH |
 | 自动关联当前笔记 | 关 | 开：面板连接会话保持当前笔记绝对路径（不传正文），可能分散无关任务的注意力。关：不常驻，仅选区发送、`@` 引用或明确写到「当前笔记/当前文件」时按需提供路径；模糊指代可能无法识别。关闭时 `@` 仍优先推荐当前笔记 |
 | 允许 DSH 写入当前 Vault | 开 | 仅为面板连接会话注册 DSH 文件工具可写根，不影响终端/子进程；关闭后沿用 DSH 默认权限 |
 | 远程访问 | 按钮 | 位于「服务端点」卡片：生成自签 HTTPS 证书，填入局域网地址/证书/私钥，把 `rootCA.pem` 放到桌面，并按当前 Windows 用户自动信任。复用当前端口；手机使用期间电脑需保持唤醒。恢复默认会回到 127.0.0.1 / http / 空路径并刷新面板，证书文件与已安装信任保留 |

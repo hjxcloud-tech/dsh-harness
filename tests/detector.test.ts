@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   detectDshConfig,
+  dshRepoCandidates,
   isDshRepo,
   locateDshRepoDir,
 } from '../src/detector'
@@ -127,41 +128,17 @@ describe('detectDshConfig', () => {
   it('均未命中时返回 found=false 与指引', async () => {
     const r = await detectDshConfig(
       { cwd: '' },
-      { homeDir: tmpdir(), candidates: ['C:\\no-such-dir'], hasBin: () => false, bundledDshCli: null },
+      { homeDir: tmpdir(), candidates: ['C:\\no-such-dir'], hasBin: () => false },
     )
     expect(r.found).toBe(false)
     expect(r.message).toContain('未检测到')
   })
 
-  it('v3.3.9：PATH 与源码仓库均无时复用 Windows 桌面版自带 CLI（带引号绝对路径）', async () => {
-    const cli = 'C:\\Users\\Yang\\AppData\\Local\\Programs\\DeepSeek Harness\\resources\\runtime\\cli\\bin\\dsh.cmd'
-    const r = await detectDshConfig(
-      { cwd: 'D:\\Notes' },
-      { homeDir: tmpdir(), candidates: ['C:\\no-such-dir'], hasBin: () => false, bundledDshCli: cli },
-    )
-    expect(r.found).toBe(true)
-    expect(r.startupCommand).toBe(`"${cli}" web --port {port} --no-open`)
-    expect(r.startupCwd).toBe('D:\\Notes')
-    expect(r.message).toContain(cli)
-  })
-
-  it('v3.3.9：源码仓库优先于桌面版自带 CLI；非 web profile 走 --profile 形态', async () => {
-    const repo = makeFakeRepo()
-    const cli = 'C:\\Program Files\\DeepSeek Harness\\resources\\runtime\\cli\\bin\\dsh.cmd'
-    const repoResult = await detectDshConfig(
-      { cwd: '' },
-      { homeDir: tmpdir(), candidates: [repo], hasBin: (n) => n === 'pnpm', bundledDshCli: cli },
-    )
-    expect(repoResult.found).toBe(true)
-    expect(repoResult.startupCommand).toBe('pnpm dsh web --port {port}')
-    expect(repoResult.startupCwd).toBe(repo)
-
-    const desktopResult = await detectDshConfig(
-      { cwd: '' },
-      { homeDir: tmpdir(), candidates: ['C:\\no-such-dir'], hasBin: () => false, profile: 'research', bundledDshCli: cli },
-    )
-    expect(desktopResult.startupCommand).toBe(`"${cli}" --profile research --port {port} --no-open`)
-    rmSync(repo, { recursive: true, force: true })
+  it('v3.3.10：设置里的安装目录排在默认候选之前并去重；空目录被忽略', () => {
+    const configured = join(tmpdir(), 'my-dsh-repo')
+    expect(dshRepoCandidates('', configured)).toEqual([configured, ...dshRepoCandidates('', '')])
+    expect(dshRepoCandidates('', '   ')).toEqual(dshRepoCandidates('', ''))
+    expect(new Set(dshRepoCandidates('', configured)).size).toBe(dshRepoCandidates('', configured).length)
   })
 
   // v2.6.0 多 profile：非 web 用主程序形态（web 子命令拒收父级 --profile，dsh bin.js L98/L100）

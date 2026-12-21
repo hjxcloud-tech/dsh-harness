@@ -21,6 +21,7 @@ import {
   pruneOldBackups,
   readCleanupManifest,
   restoreDshData,
+  npmGlobalHasDshOutput,
   uninstallGlobalCli,
   wipeDshRuntime,
 } from '../src/cleanup'
@@ -238,17 +239,62 @@ describe('restoreDshData（分策略恢复）', () => {
 
 describe('uninstallGlobalCli', () => {
   const key = 'uninstall -g @deepseek-ai/dsh --no-fund --no-audit'
-  it('dsh 未安装 → 跳过', async () => {
-    const r = await uninstallGlobalCli(fakeExec({}) as never, () => false)
+  it('npm 全局包与 PATH 均无 dsh → 跳过', async () => {
+    const r = await uninstallGlobalCli(fakeExec({}) as never, () => false, async () => false)
     expect(r).toContain('跳过')
   })
-  it('卸载成功 → 已卸载', async () => {
-    const r = await uninstallGlobalCli(fakeExec({ [key]: { ok: true, out: '' } }) as never, () => true)
+  it('未发现 npm 全局包但 PATH 有其它 dsh → 不调用 npm，如实提示未改动', async () => {
+    let calls = 0
+    const r = await uninstallGlobalCli(
+      fakeExec({}) as never,
+      () => true,
+      async () => {
+        calls++
+        return false
+      },
+    )
+    expect(calls).toBe(1)
+    expect(r).toContain('其它安装')
+    expect(r).toContain('未改动')
+  })
+  it('npm 全局包探测与卸载后复核都成功 → 已卸载', async () => {
+    const probe = [true, false]
+    const r = await uninstallGlobalCli(
+      fakeExec({ [key]: { ok: true, out: '' } }) as never,
+      () => false,
+      async () => probe.shift() ?? false,
+    )
     expect(r).toContain('已卸载')
   })
   it('卸载失败 → 提示（非阻断）', async () => {
-    const r = await uninstallGlobalCli(fakeExec({ [key]: { ok: false, err: 'EACCES' } }) as never, () => true)
+    const r = await uninstallGlobalCli(
+      fakeExec({ [key]: { ok: false, err: 'EACCES' } }) as never,
+      () => true,
+      async () => true,
+    )
     expect(r).toContain('EACCES')
+  })
+  it('npm 卸载命令返回成功但包仍在 → 明确报未完成', async () => {
+    const r = await uninstallGlobalCli(
+      fakeExec({ [key]: { ok: true, out: '' } }) as never,
+      () => true,
+      async () => true,
+    )
+    expect(r).toContain('未完成')
+  })
+  it('npm 全局包已卸载但 PATH 仍有其它 dsh → 如实提示未改动', async () => {
+    const probe = [true, false]
+    const r = await uninstallGlobalCli(
+      fakeExec({ [key]: { ok: true, out: '' } }) as never,
+      () => true,
+      async () => probe.shift() ?? false,
+    )
+    expect(r).toContain('仍有其它 dsh')
+  })
+  it('npmGlobalHasDshOutput：只认 dependencies 中的 @deepseek-ai/dsh', () => {
+    expect(npmGlobalHasDshOutput('{"dependencies":{"@deepseek-ai/dsh":{"version":"0.3.0-rc.4"}}}')).toBe(true)
+    expect(npmGlobalHasDshOutput('{"dependencies":{}}')).toBe(false)
+    expect(npmGlobalHasDshOutput('not json')).toBe(false)
   })
 })
 

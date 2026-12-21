@@ -41,4 +41,44 @@ describe('v3.3.9 首次安装设置加载（无 data.json）', () => {
     expect(p.settings.activeFileContextMigratedOff).toBe(true)
     expect(saveData).not.toHaveBeenCalled()
   })
+
+  it('v3.3.10：旧 bridgeToObsidian 拆成新字段并删除旧字段；旧 off 同时关掉打开链接', async () => {
+    const p = makeSettingsPlugin(
+      async () => ({
+        bridgeToObsidian: 'off',
+        activeFileContextMigratedOff: true,
+      }),
+      vi.fn(async (_data: unknown) => {}),
+    )
+    await p.loadSettings()
+    expect(p.settings.selectionSendMode).toBe('off')
+    expect(p.settings.openLinksInObsidian).toBe(false)
+    expect('bridgeToObsidian' in p.settings).toBe(false)
+  })
+
+  it('v3.3.10：旧 auto 迁移为 auto + 打开链接；已有新字段时优先新字段', async () => {
+    const p = makeSettingsPlugin(
+      async () => ({
+        bridgeToObsidian: 'auto',
+        activeFileContextMigratedOff: true,
+      }),
+      vi.fn(async (_data: unknown) => {}),
+    )
+    await p.loadSettings()
+    expect(p.settings.selectionSendMode).toBe('auto')
+    expect(p.settings.openLinksInObsidian).toBe(true)
+
+    const q = makeSettingsPlugin(
+      async () => ({
+        bridgeToObsidian: 'off',
+        selectionSendMode: 'rightClick',
+        openLinksInObsidian: true,
+        activeFileContextMigratedOff: true,
+      }),
+      vi.fn(async (_data: unknown) => {}),
+    )
+    await q.loadSettings()
+    expect(q.settings.selectionSendMode).toBe('rightClick')
+    expect(q.settings.openLinksInObsidian).toBe(true)
+  })
 })

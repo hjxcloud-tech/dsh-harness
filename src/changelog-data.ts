@@ -11,6 +11,23 @@ export interface ChangelogEntry {
 
 export const PLUGIN_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.3.10',
+    items: [
+      [
+        '**桥接设置按方向拆分清楚**：`选区发送：Obsidian → DSH` 独立为自动发送 / 仅右键或命令 / 关闭；新增 `打开 DSH 文件：DSH → Obsidian` 开关；快捷键透传标明它只从 DSH 面板透传到 Obsidian；移除不起作用的「发送后自动打开面板」开关。旧设置自动迁移',
+        '**Bridge settings now follow the two directions**: selection sending (Obsidian → DSH) is its own option (auto-send, right-click/command only, or off); opening DSH outputs (DSH → Obsidian) has a separate switch; shortcut passthrough is labelled as DSH panel → Obsidian only; the ineffective “open panel after send” switch is removed. Old settings migrate automatically',
+      ],
+      [
+        '**一键安装与卸载更稳**：已填写的安装目录和已有官方全局 CLI 会被识别复用，不再重复下载；已设置 gh-proxy 等镜像地址时不再叠加镜像前缀；卸载按 npm 全局包清单判断并在卸载后复核，其它来源的 `dsh` 不误删、如实提示',
+        '**More robust one-click install and uninstall**: a configured install directory and an existing official global CLI are recognised and reused instead of reinstalled; an already configured gh-proxy or custom mirror is no longer wrapped again; uninstall now checks the npm global package before and after, never removes a `dsh` from another source, and reports any remainder',
+      ],
+      [
+        '**撤回 Windows 桌面版自带 CLI 的自动探测与复用**：避免把桌面版卸载残留或损坏目录误当成可用安装；源码仓库、PATH 上的官方全局 CLI 与自定义启动命令不受影响',
+        '**Withdrew automatic detection and reuse of DSH Desktop\'s bundled CLI on Windows**: a leftover or broken desktop directory is no longer mistaken for a usable install; source checkouts, the official global CLI on PATH, and custom startup commands are unaffected',
+      ],
+    ],
+  },
+  {
     version: '3.3.9',
     items: [
       [

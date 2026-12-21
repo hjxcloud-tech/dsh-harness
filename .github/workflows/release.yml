@@ -68,7 +68,12 @@ jobs:
             --title "$tag" \
             --notes "DeepSeek Harness Obsidian plugin $tag
 
-          What's new in 3.3.9:
+          What's new in 3.3.10:
+          - Bridge settings now follow the two directions: selection sending (Obsidian → DSH) is its own option (auto-send, right-click/command only, or off); opening DSH outputs (DSH → Obsidian) has a separate switch; shortcut passthrough is labelled as DSH panel → Obsidian only; the ineffective open-panel-after-send switch is removed. Old settings migrate automatically
+          - More robust one-click install and uninstall: a configured install directory and an existing official global CLI are recognised and reused instead of reinstalled; an already configured gh-proxy or custom mirror is no longer wrapped again; uninstall now checks the npm global package before and after, never removes a dsh from another source, and reports any remainder
+          - Withdrew automatic detection and reuse of DSH Desktop's bundled CLI on Windows: a leftover or broken desktop directory is no longer mistaken for a usable install; source checkouts, the official global CLI on PATH, and custom startup commands are unaffected
+
+          Earlier in 3.3.9:
           - Fixed first-enable failure on a fresh install when data.json does not exist (loadData returns null and is now treated as empty settings)
           - Fixed the install progress modal remaining on “Preparing…” after a failure, passing through the actual reason and treating cancel separately; added reuse of DSH Desktop's bundled CLI on Windows and fixed spaced Windows launch paths
           - Removed redundant PEM descriptions under the HTTPS certificate and private-key path titles while keeping the separate CA path guidance

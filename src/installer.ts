@@ -4,7 +4,6 @@ import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DSH_ADAPTED_MAX_TESTED } from './compat'
-import { bundledDshCliAtRoot } from './desktop-dsh'
 import { isDshRepo } from './detector'
 import { hasBin as hasBinInEnv, invalidateRefreshedPath, refreshedEnv } from './exec-env'
 import { t } from './i18n'
@@ -88,6 +87,33 @@ export interface DepStatus {
 
 /** 官方仓库地址（网络受限时可换成 gh-proxy 等镜像）。 */
 export const DEFAULT_DSH_REPO_URL = 'https://github.com/deepseek-ai/deepseek-harness.git'
+
+/**
+ * v3.3.10：仅给「GitHub 直连地址」补 gh-proxy 镜像前缀，且只补一次。
+ * 用户已在设置里填写镜像地址时（如 https://gh-proxy.com/https://github.com/…），
+ * 旧代码会再次包成 https://gh-proxy.com/https://gh-proxy.com/…；安装重试与更新镜像都有此问题。
+ */
+export function ghProxyMirrorFor(url: string): string | null {
+  const raw = String(url ?? '').trim()
+  if (raw === '') return null
+  try {
+    const parsed = new URL(raw)
+    const host = parsed.hostname.toLowerCase()
+    if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && (host === 'github.com' || host === 'www.github.com')) {
+      return `https://gh-proxy.com/${raw}`
+    }
+  } catch {
+    // 非 URL（如 SSH 地址）不做镜像改写
+  }
+  return null
+}
+
+/** v3.3.10：一键安装的克隆尝试列表；自定义/镜像地址只尝试自身，不重复包镜像。 */
+export function cloneAttemptsFor(cloneUrl: string): string[] {
+  const raw = String(cloneUrl ?? '').trim() || DEFAULT_DSH_REPO_URL
+  const mirror = ghProxyMirrorFor(raw)
+  return mirror === null ? [raw] : [raw, mirror]
+}
 
 const CLONE_TIMEOUT_MS = 300_000
 /**
@@ -706,9 +732,6 @@ export async function installDsh(
   // 目录门禁先于 Node 下载：已存在但不是 DSH 仓库且不可清理 → 直接拒绝，不白下 Node
   const existed = existsSync(targetDir)
   const reuseRepo = existed && isDshRepo(targetDir)
-  if (existed && !reuseRepo && bundledDshCliAtRoot(targetDir) !== null) {
-    return { ok: false, message: t('install.desktopAppDir', { dir: targetDir }), ...planEvidence }
-  }
   if (existed && !reuseRepo && !isRescuableDir(targetDir)) {
     return { ok: false, message: t('install.notDsh', { dir: targetDir }), ...planEvidence }
   }
@@ -776,10 +799,9 @@ export async function installDsh(
     return { ok: false, message: depErr, node: runtime, ...planEvidence }
   }
 
-  // 克隆：官方直连优先，失败自动切 gh-proxy.com 镜像重试一次（本机实测官方源在部分网络下连不通）
+  // 克隆：GitHub 直连地址先直连，失败再切 gh-proxy.com 镜像；自定义镜像地址只试自身，不再套娃。
   onStep(t('install.downloading'), 30)
-  const mirrorUrl = `https://gh-proxy.com/${cloneUrl}`
-  const cloneAttempts = [cloneUrl, mirrorUrl]
+  const cloneAttempts = cloneAttemptsFor(cloneUrl)
   const cloneArgs = (url: string): string[] => [
     'clone', '--depth', '1',
     '--config', 'http.postBuffer=524288000',
@@ -813,7 +835,10 @@ export async function installDsh(
   if (!clone) {
     return {
       ok: false,
-      message: t('install.cloneFailed', { err: lastErr }),
+      message:
+        cloneAttempts.length > 1
+          ? t('install.cloneFailed', { err: lastErr })
+          : t('install.cloneFailedSingle', { err: lastErr }),
       node: runtime,
       ...planEvidence,
     }

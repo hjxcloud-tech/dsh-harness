@@ -1,9 +1,20 @@
 /**
  * 桥接模式类型与迁移（纯函数，无 obsidian 依赖，可在测试环境解析）。
- * 「DSH 聊天框桥接到 Obsidian」三选项：off 取消 / auto 自动发送 / rightClick 右键发送。
+ *
+ * v3.3.10：原字段名 `bridgeToObsidian` 及旧标题「DSH 聊天框桥接到 Obsidian」与它的实际行为
+ * （控制 Obsidian 选区 → DSH 聊天框）方向相反，故更名为 `selectionSendMode`。
+ * 旧字段在加载时迁移，见 `normalizeBridgeInteractionSettings`。
  */
 
-export type BridgeToObsidianMode = 'off' | 'auto' | 'rightClick'
+/** 选区发送（Obsidian → DSH）三选项：off 关闭 / auto 自动发送 / rightClick 右键发送。 */
+export type SelectionSendMode = 'off' | 'auto' | 'rightClick'
+
+/** @deprecated v3.3.10 起的旧名；保留导出仅供迁移前代码引用，新代码用 SelectionSendMode。 */
+export type BridgeToObsidianMode = SelectionSendMode
+
+export function isSelectionSendMode(v: unknown): v is SelectionSendMode {
+  return v === 'off' || v === 'auto' || v === 'rightClick'
+}
 
 /**
  * 旧版（≤1.9.4）data.json 里 bridgeToObsidian 是布尔值；升级后布尔会覆盖新默认
@@ -11,10 +22,53 @@ export type BridgeToObsidianMode = 'off' | 'auto' | 'rightClick'
  * true → 'auto'（旧开关开，默认自动发送）；false → 'off'。
  * 已是合法三选项或未知值时返回 null（由调用方保持原值，不写盘）。
  */
-export function migrateBridgeMode(v: unknown): BridgeToObsidianMode | null {
+export function migrateBridgeMode(v: unknown): SelectionSendMode | null {
   if (v === true) return 'auto'
   if (v === false) return 'off'
   return null
+}
+
+/** v3.3.10 的桥接交互设置迁移输入：包含旧字段 `bridgeToObsidian`。 */
+export interface BridgeInteractionSettingsInput {
+  selectionSendMode?: unknown
+  openLinksInObsidian?: unknown
+  bridgeToObsidian?: unknown
+}
+
+/**
+ * v3.3.10：把旧的单字段 `bridgeToObsidian` 拆成两个正交设置。
+ *
+ * 旧语义里 `off` 同时关闭「选区发送」与「从 DSH 打开库内链接」；迁移时完整保留这两个后果：
+ * - 旧布尔 true / 'auto' → 选区发送 auto，打开链接 true；
+ * - 旧布尔 false / 'off' → 选区发送 off，打开链接 false；
+ * - 旧 'rightClick' → 选区发送 rightClick，打开链接 true；
+ * - 新字段已存在时优先用新字段（支持旧字段与新字段并存的过渡数据）。
+ */
+export function normalizeBridgeInteractionSettings(input: BridgeInteractionSettingsInput): {
+  selectionSendMode: SelectionSendMode
+  openLinksInObsidian: boolean
+} {
+  const legacy = input.bridgeToObsidian
+  const legacyMode: SelectionSendMode | null =
+    typeof legacy === 'boolean' ? (legacy ? 'auto' : 'off') : isSelectionSendMode(legacy) ? legacy : null
+  const selectionSendMode: SelectionSendMode = isSelectionSendMode(input.selectionSendMode)
+    ? input.selectionSendMode
+    : (legacyMode ?? 'auto')
+  const openLinksInObsidian =
+    typeof input.openLinksInObsidian === 'boolean'
+      ? input.openLinksInObsidian
+      : legacyMode === null
+        ? true
+        : legacyMode !== 'off'
+  return { selectionSendMode, openLinksInObsidian }
+}
+
+/** 加载时是否需要写回迁移后的桥接交互设置（不因全新安装的缺省对象而写盘）。 */
+export function bridgeInteractionMigrationNeeded(input: BridgeInteractionSettingsInput): boolean {
+  if ('bridgeToObsidian' in input) return true
+  if (input.selectionSendMode !== undefined && !isSelectionSendMode(input.selectionSendMode)) return true
+  if (input.openLinksInObsidian !== undefined && typeof input.openLinksInObsidian !== 'boolean') return true
+  return false
 }
 
 /**
