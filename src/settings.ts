@@ -19,7 +19,20 @@ export { isReservedProfile, normalizeProfile, VALID_PROFILE_RE }
 export { DEFAULT_UPDATE_CHANNEL, normalizeUpdateChannel }
 export type { UpdateChannel }
 
+/** v3.4.0：托管（插件拉起并管理）或连接已有 DSH（外部实例，只连不管）。 */
+export type ConnectionMode = 'managed' | 'external'
+
 export interface DshPluginSettings {
+  /** v3.4.0：托管模式（默认，历史行为）或连接已有 DSH 外部实例。 */
+  connectionMode: ConnectionMode
+  /** v3.4.0：外部实例的 `dsh web` 带 token 启动链接（可留空；留空时回退同端口启动日志）。 */
+  externalLaunchUrl: string
+  /** v3.4.0：为当前库启用独立 DSH 实例（独立 DSH_HOME 与端口）。 */
+  vaultIsolation: boolean
+  /** v3.4.0：开启每库隔离前的 DSH_HOME 设置（关闭时恢复）。 */
+  vaultIsolationPrevDshHome: string
+  /** v3.4.0：开启每库隔离前的端口（关闭时恢复）。 */
+  vaultIsolationPrevPort: number
   port: number
   /**
    * v2.9.0：DSH 监听的本机地址（IPv4/IPv6 字面量或 localhost）。
@@ -117,6 +130,11 @@ export interface DshPluginSettings {
 }
 
 export const DEFAULT_SETTINGS: DshPluginSettings = {
+  connectionMode: 'managed',
+  externalLaunchUrl: '',
+  vaultIsolation: false,
+  vaultIsolationPrevDshHome: '',
+  vaultIsolationPrevPort: 0,
   port: 3080,
   serviceHost: DEFAULT_SERVICE_HOST,
   serviceScheme: 'http',
@@ -226,8 +244,12 @@ export class DshSettingTab extends PluginSettingTab {
   private profileDraft: string = ''
   /** DSH_HOME 文本框的草稿（点「应用并重启」才生效）。 */
   private dshHomeDraft: string = ''
+  /** 外部 DSH 启动链接草稿（点「应用」才生效）。 */
+  private externalLaunchDraft: string = ''
   /** 「诊断 → 连接地址」行：端点相关控件变更后就地刷新它的展示串（不整页重画，避免打断输入）。 */
   private connRowSetting: Setting | null = null
+  /** 「连接 → 当前连接」摘要行（异步读端口 PID 后回填）。 */
+  private connectionSummarySetting: Setting | null = null
 
   constructor(app: App, private readonly plugin: DshHarnessPlugin) {
     super(app, plugin)
@@ -245,12 +267,25 @@ export class DshSettingTab extends PluginSettingTab {
   /** 就地刷新「连接地址」行（端点四项任一变更后调用；只改 desc，不重画整页）。 */
   private refreshEndpointRow(): void {
     this.connRowSetting?.setDesc(endpointLabel(endpointFromSettings(this.plugin.settings)))
+    this.refreshConnectionSummary()
+  }
+
+  /** v3.4.0：当前连接摘要（模式 / 端点 / PID / 数据目录 / Profile），异步回填。 */
+  private refreshConnectionSummary(): void {
+    const setting = this.connectionSummarySetting
+    if (setting === null) return
+    setting.setDesc(t('settings.connection.current.reading'))
+    void this.plugin.describeCurrentConnection().then((text) => {
+      if (this.connectionSummarySetting === setting) setting.setDesc(text)
+    })
   }
 
   display(): void {
     const { containerEl } = this
     containerEl.empty()
+    this.connectionSummarySetting = null
     this.dshHomeDraft = this.plugin.settings.dshHome
+    this.externalLaunchDraft = this.plugin.settings.externalLaunchUrl
     // 设置页容器类名：styles.css 据此对全部行控件强制上下居中（按钮/输入框/下拉框）
     containerEl.addClass('dsh-settings-tab')
 
@@ -277,6 +312,7 @@ export class DshSettingTab extends PluginSettingTab {
     const bridgeNoteCard = addCard(bridgeEl, 'settings.bridge.group.note')
     const bridgeInteractCard = addCard(bridgeEl, 'settings.bridge.group.interaction')
     const serviceEl = addSection('settings.section.service')
+    const serviceConnectionCard = addCard(serviceEl, 'settings.service.group.connection')
     const serviceStartupCard = addCard(serviceEl, 'settings.service.group.behavior')
     const serviceOverridesCard = addCard(serviceEl, 'settings.service.group.overrides')
     const serviceEndpointCard = addCard(serviceEl, 'settings.service.group.endpoint')
@@ -983,10 +1019,60 @@ export class DshSettingTab extends PluginSettingTab {
     // v3.2.0 最终布局：远程访问作为服务端点卡内的子块，排在端点字段与警告之后、测试连接之前
     serviceEndpointCard.appendChild(serviceRemoteBlock)
 
+    // v3.4.0：连接方式——托管（默认）或连接已有 DSH（外部实例，只连不管）。
+    const connectionMode = this.plugin.settings.connectionMode
+    new Setting(serviceConnectionCard)
+      .setName(t('settings.connection.title'))
+      .setDesc(t('settings.connection.desc', { port: String(this.plugin.settings.port) }))
+      .addDropdown((d) =>
+        d
+          .addOption('managed', t('settings.connection.managed', { port: String(this.plugin.settings.port) }))
+          .addOption('external', t('settings.connection.external'))
+          .setValue(connectionMode)
+          .onChange((v) => {
+            void this.plugin.applyConnectionModeChange(v === 'external' ? 'external' : 'managed')
+          }),
+      )
+    const connectionSummary = new Setting(serviceConnectionCard)
+      .setName(t('settings.connection.current.title'))
+      .setDesc(t('settings.connection.current.reading'))
+      .setClass('dsh-bridge-status-row')
+    this.connectionSummarySetting = connectionSummary
+    this.refreshConnectionSummary()
+    if (connectionMode === 'external') {
+      new Setting(serviceConnectionCard)
+        .setName(t('settings.externalUrl.title'))
+        .setDesc(t('settings.externalUrl.desc'))
+        .addText((tEl) =>
+          tEl
+            .setPlaceholder(t('settings.externalUrl.placeholder'))
+            .setValue(this.plugin.settings.externalLaunchUrl)
+            .onChange((v) => {
+              this.externalLaunchDraft = v.trim()
+            }),
+        )
+        .addButton((b) =>
+          b.setButtonText(t('settings.externalUrl.apply')).onClick(() => {
+            void this.plugin.applyExternalLaunchUrl(this.externalLaunchDraft)
+          }),
+        )
+      new Setting(serviceConnectionCard)
+        .setName(t('settings.externalScan.title'))
+        .setDesc(t('settings.externalScan.desc'))
+        .addButton((b) =>
+          b.setButtonText(t('settings.externalScan.btn')).onClick(async () => {
+            b.setDisabled(true)
+            await this.plugin.discoverExternalDsh()
+            b.setDisabled(false)
+          }),
+        )
+    }
+
     // 启动行为（启动行为卡置顶：自动启动 / 独立常驻 / 等待时间；不显示「当前：…」摘要）
     new Setting(serviceStartupCard)
       .setName(t('settings.autoStart.title'))
       .setDesc(t('settings.autoStart.desc'))
+      .setDisabled(connectionMode === 'external')
       .addToggle((tEl) =>
         tEl.setValue(this.plugin.settings.autoStart).onChange(async (v) => {
           this.plugin.settings.autoStart = v
@@ -999,6 +1085,7 @@ export class DshSettingTab extends PluginSettingTab {
     new Setting(serviceStartupCard)
       .setName(t('settings.detached.title'))
       .setDesc(t('settings.detached.desc'))
+      .setDisabled(connectionMode === 'external')
       .addToggle((tEl) =>
         tEl.setValue(this.plugin.settings.detached).onChange(async (v) => {
           this.plugin.settings.detached = v
@@ -1100,6 +1187,7 @@ export class DshSettingTab extends PluginSettingTab {
           current: shortenHomePath(this.plugin.dshHomeDir()),
         }),
       )
+      .setDisabled(this.plugin.settings.vaultIsolation)
       .addText((tEl) => {
         tEl
           .setPlaceholder(t('settings.dshHome.placeholder'))
@@ -1111,6 +1199,19 @@ export class DshSettingTab extends PluginSettingTab {
       .addButton((b) =>
         b.setButtonText(t('settings.dshHome.apply')).onClick(() => {
           this.plugin.requestDshHomeChange(this.dshHomeDraft)
+        }),
+      )
+
+    // v3.4.0：可选的每库隔离——自动派生独立 DSH_HOME 与空闲端口；默认关闭，行为不变。
+    new Setting(profileCard)
+      .setName(t('settings.vaultIsolation.title'))
+      .setDesc(t('settings.vaultIsolation.desc'))
+      .setDisabled(connectionMode === 'external')
+      .addToggle((tEl) =>
+        tEl.setValue(this.plugin.settings.vaultIsolation).onChange(async (v) => {
+          tEl.setDisabled(true)
+          await this.plugin.setVaultIsolation(v)
+          refreshSettingTab(this)
         }),
       )
 

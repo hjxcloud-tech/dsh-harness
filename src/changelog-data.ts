@@ -11,6 +11,19 @@ export interface ChangelogEntry {
 
 export const PLUGIN_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.4.0',
+    items: [
+      [
+        '**新增连接已有 DSH**：可扫描本机正在运行的 `dsh web` 或桌面版回环端口，粘贴带 token 的启动链接即可接入；外部实例只连接，不启动、不结束、不更新、不卸载',
+        '**Connect an existing DSH**: scan loopback ports of an already running dsh web or desktop instance, then paste its token launch URL; an external instance is connect-only and is never started, stopped, updated or uninstalled',
+      ],
+      [
+        '**新增可选的每库独立实例**：为当前库分配独立 DSH_HOME 与空闲端口，并复制原目录的凭据/设置；默认仍共享，关闭即恢复原 DSH_HOME 与端口',
+        '**Added an optional per-vault instance**: give the current vault its own DSH_HOME and free port, seeded with credentials/settings from the previous home; sharing stays the default, and disabling restores the previous DSH_HOME and port',
+      ],
+    ],
+  },
+  {
     version: '3.3.10',
     items: [
       [

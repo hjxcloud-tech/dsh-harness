@@ -142,3 +142,19 @@ describe('v3.3.10 默认启动命令优先级与安装状态', () => {
     expect(p.isDshInstalled()).toBe(false)
   })
 })
+
+describe('v3.4.0 外部 DSH 模式守卫', () => {
+  it('外部模式下 isDshInstalled 为真、版本未知，一键配置被阻止并返回可读原因', async () => {
+    const p = makePlugin({ connectionMode: 'external' })
+    p.installAndConfigure = vi.fn()
+    expect(p.isDshInstalled()).toBe(true)
+    await expect(p.getDshVersionInfo()).resolves.toEqual({
+      version: t('up.unknown'),
+      source: 'none',
+      verified: false,
+    })
+    const result = await p.installWithPathPrompt()
+    expect(result).toEqual({ status: 'failed', message: t('notice.externalNoManage') })
+    expect(p.installAndConfigure).not.toHaveBeenCalled()
+  })
+})

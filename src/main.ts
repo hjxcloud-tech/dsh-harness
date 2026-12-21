@@ -10,7 +10,7 @@ import { runSeamScan, seamLineFor, seamScanApplicable, COMPAT_BASELINE_VERSION, 
 import { CompatNoticeModal } from './compat-modal'
 import { isReservedProfile, listProfiles, nonWebProfileInCommand, normalizeProfile, VALID_PROFILE_RE } from './profile'
 import { readGlobalDshVersion, type DshVersionSource } from './dsh-identity'
-import { DEFAULT_SETTINGS, DshSettingTab, MIN_AUTO_CHECK_HOURS, normalizeUpdateChannel, resetEndpointSettings, type DshPluginSettings, type ServiceConnectionResult } from './settings'
+import { DEFAULT_SETTINGS, DshSettingTab, MIN_AUTO_CHECK_HOURS, normalizeUpdateChannel, resetEndpointSettings, type ConnectionMode, type DshPluginSettings, type ServiceConnectionResult } from './settings'
 import { bridgeInteractionMigrationNeeded, installModeFor, normalizeBridgeInputMode, normalizeBridgeInteractionSettings } from './bridge-mode'
 import { DshView, DSH_VIEW_TYPE } from './view'
 import { detectDshConfig, dshRepoCandidates, isDshRepo, locateDshRepoDir } from './detector'
@@ -29,7 +29,7 @@ import { bridgeStateDir } from './bridge-state-dir'
 import { BRIDGE_LIVE_HEARTBEAT_MS, clearBridgeLiveState, makeBridgeLiveState, writeBridgeLiveState } from './bridge-live-state'
 import { bridgeInstallPaths, removeBridgeInstall } from './bridge-toggle'
 import { BridgeDisableModal } from './bridge-info-modal'
-import { expandDshHomePath, resolveDshHome } from './dsh-home'
+import { expandDshHomePath, resolveDshHome, shortenHomePath } from './dsh-home'
 import { buildVaultStatePayload, clearActiveFileState, formatVaultMention, isActiveFileExtension, makeActiveFileState, writeActiveFileState, type VaultFileInput } from './active-file'
 import {
   applyNodeRuntimeToProcess,
@@ -46,9 +46,12 @@ import { PluginChangelogModal } from './changelog'
 import { buildBridgeMessage, countWords } from './source-tag'
 import { DSH_LOGO_SVG } from './icon'
 import { applyLocale, t, type Locale } from './i18n'
-import { applyEndpointFlags, classifyConnectFailure, DEFAULT_SERVICE_HOST, endpointFromSettings, endpointLabel, endpointOrigin, endpointRequest, hasTlsFlagsInCommand, hostFlagInCommand, normalizeServiceHost, type ServiceEndpoint } from './service-endpoint'
+import { applyEndpointFlags, classifyConnectFailure, DEFAULT_SERVICE_HOST, endpointFromSettings, endpointLabel, endpointOrigin, endpointRequest, hasTlsFlagsInCommand, hostFlagInCommand, isLoopbackHost, normalizeServiceHost, type ServiceEndpoint } from './service-endpoint'
 import { refreshSettingTab } from './ui-compat'
 import { detectLanIPv4, generateCerts, trustRootCertificate, type GeneratedCerts, type TrustInstallResult } from './cert-gen'
+import { discoverDshListenerPorts, parseExternalLaunchUrl } from './external-dsh'
+import { ExternalDshPickerModal } from './external-dsh-picker-modal'
+import { pickVaultIsolationPort, seedVaultIsolationHome, vaultIsolationHome } from './vault-isolation'
 
 /**
  * 把文本复制到剪贴板（v2.9.2）：优先 Electron `clipboard`（Obsidian 桌面端稳定可用、无权限弹窗），
@@ -755,6 +758,7 @@ export default class DshHarnessPlugin extends Plugin {
 
   /** 自动检查 DSH 更新（v2.6.0 重开）：只检查+弹确认框，绝不静默安装（更新会先结束全部 DSH 进程）。 */
   private async autoCheckDshUpdate(): Promise<void> {
+    if (this.isExternalConnection()) return
     if (!this.settings.autoCheckUpdates) return
     const gateMs = Math.max(1, this.settings.autoCheckIntervalHours) * 60 * 60 * 1000
     if (Date.now() - this.settings.lastAutoUpdateAtMs < gateMs) return
@@ -942,6 +946,8 @@ export default class DshHarnessPlugin extends Plugin {
       ...(runtime !== null ? { prependPath: runtime.binDir } : {}),
       autoStart: this.settings.autoStart,
       detached: this.settings.detached,
+      external: this.settings.connectionMode === 'external',
+      externalLaunchUrl: this.settings.externalLaunchUrl,
       ...(watchParentPid !== undefined ? { watchParentPid } : {}),
       readyTimeoutMs: this.settings.readyTimeoutSec * 1000,
       // v2.8.7：spawn 失败的完整诊断（code/syscall/实际命令）落进事件日志，
@@ -963,6 +969,7 @@ export default class DshHarnessPlugin extends Plugin {
    * 探测结果在 service-manager 内缓存，后续 `dshSupportsNoOpen()` 直接命中缓存、零开销。
    */
   private ensureNoOpenAdaptive(): void {
+    if (this.isExternalConnection()) return
     window.setTimeout(() => {
       probeNoOpenSupportAsync((supported) => {
         const next = applyNoOpenAdaptive(this.settings.startupCommand || '', supported)
@@ -978,6 +985,165 @@ export default class DshHarnessPlugin extends Plugin {
   reconfigureService(): void {
     this.service?.dispose()
     this.buildService()
+  }
+
+  /** v3.4.0：当前是否为「连接已有 DSH」的外部实例模式（只连不管）。 */
+  isExternalConnection(): boolean {
+    return this.settings.connectionMode === 'external'
+  }
+
+  /** v3.4.0：切换托管/外部连接；重建服务并刷新面板与设置页。 */
+  async applyConnectionModeChange(mode: ConnectionMode): Promise<void> {
+    if (mode === this.settings.connectionMode) return
+    this.settings.connectionMode = mode
+    this.dshSuspended = false
+    await this.saveSettings()
+    this.resetAuthState()
+    // 切到外部模式时不要 dispose 掉正在运行的受管 DSH（默认 detached=false 的会因此被结束）：
+    // 它正是用户要连接的已有实例。先把它转成常驻语义，reconfigure 后继续作为外部实例在线。
+    if (mode === 'external') this.service?.updateRuntimeOptions({ detached: true })
+    this.reconfigureService()
+    await this.refreshView()
+    refreshSettingTab(this.settingsTab)
+    new Notice(t(mode === 'external' ? 'notice.connectionExternal' : 'notice.connectionManaged'), 8000)
+  }
+
+  /**
+   * v3.4.0：保存外部实例的带 token 启动链接；能从链接解析出地址时同步服务端点。
+   * 这样 iframe 首载地址、探活与桥接请求指向同一个外部实例，不会出现「填了链接却连旧端口」。
+   */
+  async applyExternalLaunchUrl(raw: string): Promise<void> {
+    const value = String(raw ?? '').trim()
+    const parsed = parseExternalLaunchUrl(value)
+    if (value !== '' && parsed === null) {
+      new Notice(t('settings.externalUrl.invalid'), 10000)
+      return
+    }
+    if (parsed !== null) {
+      const host = normalizeServiceHost(parsed.host)
+      if (!host.ok) {
+        new Notice(t('settings.externalUrl.invalid'), 10000)
+        return
+      }
+      this.settings.serviceHost = host.host
+      this.settings.serviceScheme = parsed.scheme
+      this.settings.port = parsed.port
+    }
+    this.settings.externalLaunchUrl = value
+    await this.saveSettings()
+    this.resetAuthState()
+    this.reconfigureService()
+    await this.refreshView()
+    refreshSettingTab(this.settingsTab)
+  }
+
+  /**
+   * v3.4.0：扫描本机 DSH 进程持有的回环端口，再以 HTTP 探测确认它确实回应 DSH 页面。
+   * 只读发现，不启动、不结束任何进程；仅返回端口，不修改设置。
+   */
+  async scanLocalDshPorts(): Promise<number[]> {
+    let ports: number[] = []
+    try {
+      ports = await discoverDshListenerPorts()
+    } catch {
+      ports = []
+    }
+    const candidates = [...new Set([...ports, this.settings.port])]
+      .filter((p) => Number.isInteger(p) && p > 0 && p <= 65535)
+      .sort((a, b) => a - b)
+    const found: number[] = []
+    for (const port of candidates) {
+      const ep: ServiceEndpoint = { scheme: 'http', host: '127.0.0.1', port }
+      const probe = await probePanelNeedsAuth(ep).catch(() => 'unknown' as const)
+      if (probe !== 'unknown') found.push(port)
+    }
+    return found
+  }
+
+  /** v3.4.0：应用扫描/选择的结果；端点变化时清掉不匹配的旧 token，避免拿 A 实例 token 连 B。 */
+  async selectExternalDshPort(port: number): Promise<void> {
+    this.settings.serviceHost = '127.0.0.1'
+    this.settings.serviceScheme = 'http'
+    this.settings.port = port
+    const parsed = parseExternalLaunchUrl(this.settings.externalLaunchUrl)
+    if (
+      this.settings.externalLaunchUrl.trim() !== '' &&
+      (parsed === null || parsed.scheme !== 'http' || parsed.port !== port || parsed.host.toLowerCase() !== '127.0.0.1')
+    ) {
+      this.settings.externalLaunchUrl = ''
+    }
+    await this.saveSettings()
+    this.resetAuthState()
+    this.reconfigureService()
+    await this.refreshView()
+    refreshSettingTab(this.settingsTab)
+    new Notice(t('notice.externalSelected', { port: String(port) }), 10000)
+  }
+
+  /**
+   * v3.4.0：设置页「扫描本机 DSH」。
+   * 单个候选直接应用；多个候选弹出选择器（显示端口/PID），不再自动挑第一个。
+   */
+  async discoverExternalDsh(): Promise<void> {
+    const found = await this.scanLocalDshPorts()
+    if (found.length === 0) {
+      new Notice(t('notice.externalScanNone'), 10000)
+      return
+    }
+    if (found.length === 1) {
+      await this.selectExternalDshPort(found[0])
+      return
+    }
+    const candidates = found.map((port) => ({
+      port,
+      pids: portOwnerPids(port),
+      current: port === this.settings.port,
+    }))
+    new ExternalDshPickerModal(this.app, candidates, (port) => {
+      void this.selectExternalDshPort(port)
+    }).open()
+  }
+
+  /**
+   * v3.4.0：设置页「当前连接」摘要——展示模式（托管/每库独立/外部）、端点、在线状态与
+   * （回环端点在线时）端口占用 PID，以及 DSH_HOME 与 Profile。
+   */
+  async describeCurrentConnection(): Promise<string> {
+    const external = this.isExternalConnection()
+    const isolated = !external && this.settings.vaultIsolation
+    let online = false
+    try {
+      online = await this.service.probe()
+    } catch {
+      online = false
+    }
+    let pids: number[] = []
+    if (online && isLoopbackHost(this.settings.serviceHost)) {
+      try {
+        pids = portOwnerPids(this.settings.port)
+      } catch {
+        pids = []
+      }
+    }
+    const mode = t(
+      external
+        ? 'settings.connection.summary.external'
+        : isolated
+          ? 'settings.connection.summary.isolated'
+          : 'settings.connection.summary.managed',
+    )
+    const status = !online
+      ? t('settings.connection.summary.offline')
+      : pids.length > 0
+        ? t('settings.connection.summary.pid', { pids: pids.join(', ') })
+        : t('settings.connection.summary.online')
+    return t('settings.connection.summary', {
+      mode,
+      endpoint: this.dshEndpointLabel(),
+      status,
+      home: shortenHomePath(this.dshHomeDir()),
+      profile: this.settings.profile,
+    })
   }
 
   /**
@@ -2498,6 +2664,10 @@ export default class DshHarnessPlugin extends Plugin {
    * 确认后落盘并切换。
    */
   requestDshHomeChange(nextRaw: string): void {
+    if (this.settings.vaultIsolation) {
+      new Notice(t('settings.dshHome.isolationBlocked'), 10000)
+      return
+    }
     const raw = String(nextRaw ?? '').trim()
     const nextSetting = raw === '' ? '' : expandDshHomePath(raw)
     if (nextSetting !== '' && (nextSetting.includes('\0') || (existsSync(nextSetting) && !statSync(nextSetting).isDirectory()))) {
@@ -2526,6 +2696,11 @@ export default class DshHarnessPlugin extends Plugin {
    * 前置步骤（profile/桥接落盘）失败时回退设置，避免插件与 DSH 进程指向不同目录。
    */
   async applyDshHomeChange(nextSetting: string): Promise<{ ok: boolean; error?: string }> {
+    if (this.settings.vaultIsolation) {
+      const msg = t('settings.dshHome.isolationBlocked')
+      new Notice(msg, 10000)
+      return { ok: false, error: msg }
+    }
     const prevSetting = this.settings.dshHome
     const prevHome = this.dshHomeDir()
     const nextHome = resolveDshHome(nextSetting)
@@ -2574,6 +2749,121 @@ export default class DshHarnessPlugin extends Plugin {
   }
 
   /**
+   * v3.4.0：可选的每库隔离。开启时把当前库切换到独立 DSH_HOME（`~/.dsh-obsidian/vaults/<key>`）
+   * 与一个空闲回环端口，并复制原目录的通用凭据/设置；关闭时恢复开启前的 DSH_HOME 与端口。
+   * 仅托管模式可用；外部实例的连接方式不改变它自己管理的数据。
+   */
+  async setVaultIsolation(enabled: boolean): Promise<void> {
+    if (this.isExternalConnection()) {
+      new Notice(t('notice.vaultIsolationExternal'), 10000)
+      return
+    }
+    if (enabled === this.settings.vaultIsolation) return
+    const root = this.vaultRoot()
+    const prevSetting = this.settings.dshHome
+    const prevHome = resolveDshHome(prevSetting)
+    const prevPort = this.settings.port
+
+    if (enabled) {
+      if (String(root ?? '').trim() === '') {
+        new Notice(t('notice.vaultIsolationFail', { err: t('notice.vaultIsolationNoVault') }), 12000)
+        return
+      }
+      let port = 0
+      try {
+        port = await pickVaultIsolationPort(root)
+      } catch (err) {
+        new Notice(t('notice.vaultIsolationFail', { err: err instanceof Error ? err.message : String(err) }), 12000)
+        return
+      }
+      const targetHome = vaultIsolationHome(root)
+      this.settings.vaultIsolation = true
+      this.settings.vaultIsolationPrevDshHome = prevSetting
+      this.settings.vaultIsolationPrevPort = prevPort
+      this.settings.dshHome = targetHome
+      this.settings.port = port
+      try {
+        seedVaultIsolationHome(prevHome, targetHome)
+        await this.saveSettings()
+        if (this.settings.profile !== 'web') {
+          const ensured = await ensureProfile(targetHome, this.settings.profile)
+          if (ensured.kind === 'failed') throw new Error(ensured.error)
+        }
+        if (this.settings.bridgeEnabled) {
+          const bridge = writeBridgeFiles(targetHome, this.manifest.version, this.settings.profile, this.bridgeInstallMode())
+          this.lastBridgeInstallResult = bridge
+          if (bridge.status === 'failed') throw new Error(this.describeBridgeInstallFailure(bridge))
+        }
+        this.reconfigureService()
+        this.resetAuthState()
+        this.dshSuspended = false
+        const state = await this.service.ensureOnline(true)
+        if (state.kind !== 'online') throw new Error(state.message)
+        await this.refreshView()
+        this.scheduleActiveFileSync(0)
+        refreshSettingTab(this.settingsTab)
+        new Notice(t('notice.vaultIsolationOn', { home: targetHome, port: String(port) }), 12000)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        this.settings.vaultIsolation = false
+        this.settings.vaultIsolationPrevDshHome = ''
+        this.settings.vaultIsolationPrevPort = 0
+        this.settings.dshHome = prevSetting
+        this.settings.port = prevPort
+        await this.saveSettings()
+        this.reconfigureService()
+        this.resetAuthState()
+        await this.refreshView()
+        refreshSettingTab(this.settingsTab)
+        new Notice(t('notice.vaultIsolationFail', { err: msg }), 12000)
+      }
+      return
+    }
+
+    const restoreHome = this.settings.vaultIsolationPrevDshHome
+    const restorePort = this.settings.vaultIsolationPrevPort > 0 ? this.settings.vaultIsolationPrevPort : 3080
+    this.settings.vaultIsolation = false
+    this.settings.dshHome = restoreHome
+    this.settings.port = restorePort
+    await this.saveSettings()
+    try {
+      const home = resolveDshHome(restoreHome)
+      if (this.settings.profile !== 'web') {
+        const ensured = await ensureProfile(home, this.settings.profile)
+        if (ensured.kind === 'failed') throw new Error(ensured.error)
+      }
+      if (this.settings.bridgeEnabled) {
+        const bridge = writeBridgeFiles(home, this.manifest.version, this.settings.profile, this.bridgeInstallMode())
+        this.lastBridgeInstallResult = bridge
+        if (bridge.status === 'failed') throw new Error(this.describeBridgeInstallFailure(bridge))
+      }
+      this.reconfigureService()
+      this.resetAuthState()
+      this.dshSuspended = false
+      const state = await this.service.ensureOnline(true)
+      if (state.kind !== 'online') throw new Error(state.message)
+      this.settings.vaultIsolationPrevDshHome = ''
+      this.settings.vaultIsolationPrevPort = 0
+      await this.saveSettings()
+      await this.refreshView()
+      this.scheduleActiveFileSync(0)
+      refreshSettingTab(this.settingsTab)
+      new Notice(t('notice.vaultIsolationOff', { port: String(restorePort) }), 10000)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      this.settings.vaultIsolation = true
+      this.settings.dshHome = vaultIsolationHome(root)
+      this.settings.port = prevPort
+      await this.saveSettings()
+      this.reconfigureService()
+      this.resetAuthState()
+      await this.refreshView()
+      refreshSettingTab(this.settingsTab)
+      new Notice(t('notice.vaultIsolationFail', { err: msg }), 12000)
+    }
+  }
+
+  /**
    * v2.4.4：桥接注入熔断提示。
    * 背景：桥接曾按 step 重复注入「编辑指令」（上下文压缩后去重失效 → 自增强循环），
    * 真机后果是单会话 11.8MB / 面板 DOM 279 万字并最终拖垮 DSH。改造后桥接用 DSH 原生
@@ -2604,6 +2894,10 @@ export default class DshHarnessPlugin extends Plugin {
    * 仅枚举/弹窗，不杀进程；用户确认后由 killDshProcessesAction 执行。
    */
   async openKillDshModal(): Promise<void> {
+    if (this.isExternalConnection()) {
+      new Notice(t('notice.externalNoManage'), 10000)
+      return
+    }
     let processes: DshProcessInfo[] = []
     try {
       processes = await listDshProcesses()
@@ -2663,6 +2957,10 @@ export default class DshHarnessPlugin extends Plugin {
    * 成功后进入「保持停止」：不自动拉起；面板显示「已手动结束」，点唤醒/重启才恢复。
    */
   async killDshProcessesAction(scope: 'port' | 'all'): Promise<void> {
+    if (this.isExternalConnection()) {
+      new Notice(t('notice.externalNoManage'), 10000)
+      return
+    }
     const progress = new TaskProgressModal(this.app, {
       title: t('kill.progressTitle'),
       description: t('kill.progressDesc'),
@@ -2741,6 +3039,10 @@ export default class DshHarnessPlugin extends Plugin {
    * 由用户显式授权后才按旧语义清理该端口占用者（绝不静默杀）。
    */
   async restartDshService(): Promise<void> {
+    if (this.isExternalConnection()) {
+      new Notice(t('notice.externalNoManage'), 10000)
+      return
+    }
     const progress = new TaskProgressModal(this.app, {
       title: t('restart.progressTitle'),
       description: t('restart.progressDesc'),
@@ -2996,6 +3298,11 @@ export default class DshHarnessPlugin extends Plugin {
     cliSpec?: string,
     opts?: { forceCli?: boolean },
   ): Promise<{ ok: boolean; message?: string }> {
+    if (this.isExternalConnection()) {
+      const message = t('notice.externalNoManage')
+      new Notice(message, 10000)
+      return { ok: false, message }
+    }
     new Notice(t('notice.installing'))
     // 安装/升级前结束所有 DSH 进程（释放 koffi.node 等文件锁；全新安装时为空操作）
     await this.killAllDshProcesses()
@@ -3040,6 +3347,9 @@ export default class DshHarnessPlugin extends Plugin {
    * v3.3.10：已撤回 Windows 桌面版自带 CLI 的自动探测/复用（见 3.3.10 待改事项 D 项）。
    */
   async installWithPathPrompt(onStep?: (step: string, percent?: number) => void): Promise<InstallAttemptResult> {
+    if (this.isExternalConnection()) {
+      return { status: 'failed', message: t('notice.externalNoManage') }
+    }
     const detected = locateDshRepoDir(this.repoCandidates())
     // 已有 DSH 仓库：无需询问路径，直接复用（installDsh 会补齐缺失依赖与全局 CLI）
     if (detected) {
@@ -3106,6 +3416,7 @@ export default class DshHarnessPlugin extends Plugin {
    * @param deleteRepo - 是否同时删除仓库源码目录（需重新克隆，较耗时）
    */
   async runCleanReinstall(backupDir: string, deleteRepo: boolean): Promise<{ ok: boolean; message: string }> {
+    if (this.isExternalConnection()) return { ok: false, message: t('notice.externalNoManage') }
     const modal = new InstallProgressModal(this.app, {
       mode: 'reinstall',
       steps: [
@@ -3215,6 +3526,10 @@ export default class DshHarnessPlugin extends Plugin {
 
   /** 弹出「卸载并重装 DSH」危险确认弹窗（红色按钮入口由设置页调用）。 */
   openCleanReinstallModal(): void {
+    if (this.isExternalConnection()) {
+      new Notice(t('notice.externalNoManage'), 10000)
+      return
+    }
     new CleanReinstallModal(this.app, {
       defaultBackupDir: defaultCleanupBackupDir(this.dshHomeDir()),
       repoDir: this.settings.installDir || locateDshRepoDir(this.repoCandidates()) || '',
@@ -3229,6 +3544,7 @@ export default class DshHarnessPlugin extends Plugin {
 
   /** DSH 是否已安装（PATH 有 dsh，或检测到官方仓库目录）。 */
   isDshInstalled(): boolean {
+    if (this.isExternalConnection()) return true
     if (detectStartupCommand(this.settings.profile)) {
       return true
     }
@@ -3252,6 +3568,8 @@ export default class DshHarnessPlugin extends Plugin {
    *   旧写法会把任意项目（含第三方 dsh 包）的 package.json 版本当成 DSH 版本。
    */
   async getDshVersionInfo(): Promise<{ version: string; source: DshVersionSource; verified: boolean }> {
+    // v3.4.0：外部实例的版本不凭本地 CLI/仓库猜测——版本号不能证明它是同一个进程。
+    if (this.isExternalConnection()) return { version: t('up.unknown'), source: 'none', verified: false }
     if (this.startupUsesGlobalCli()) {
       const manifest = readGlobalDshVersion()
       if (manifest !== '') return { version: manifest, source: 'official-manifest', verified: true }
@@ -3272,6 +3590,10 @@ export default class DshHarnessPlugin extends Plugin {
 
   /** 检查 DSH 更新（按启动形态：全局 CLI 走 npm、仓库走 git，均按设置里的更新通道）；发现新版本时询问用户是否更新。 */
   async checkUpdates(): Promise<void> {
+    if (this.isExternalConnection()) {
+      new Notice(t('notice.externalNoManage'), 10000)
+      return
+    }
     const result = await this.detectUpdate()
     if (result && result.state === 'behind') {
       this.askUpdate(result)

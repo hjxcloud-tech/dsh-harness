@@ -48,6 +48,16 @@ export interface DshServiceOptions {
    * 不带上这些与实际执行的命令，谁都判断不了是哪一种。
    */
   onSpawnFailure?: (detail: string) => void
+  /**
+   * v3.4.0：连接已有 DSH（外部实例）。只做探活与本机认证，不拉起、不重启、不清理端口；
+   * 外部服务未运行时由 ensureOnline 返回可读失败，不自动安装/启动。
+   */
+  external?: boolean
+  /**
+   * v3.4.0：外部实例 `dsh web` 启动输出里的带 token 链接；为空时仍回退读取同端口启动日志
+   * （如插件之前托管过该端口，日志里可能留有仍有效的登录链接）。
+   */
+  externalLaunchUrl?: string
 }
 
 /**
@@ -1275,6 +1285,23 @@ export class DshServiceManager {
    * 日志只有几百字节且本方法调用频率低（渲染面板、发送时），重读成本可忽略。
    */
   getLaunchUrl(): string {
+    if (this.opts.external === true) {
+      const external = String(this.opts.externalLaunchUrl ?? '').trim()
+      if (external !== '') {
+        try {
+          const u = new URL(external)
+          const port = u.port !== '' ? Number(u.port) : u.protocol === 'https:' ? 443 : u.protocol === 'http:' ? 80 : 0
+          const scheme = u.protocol === 'https:' ? 'https' : u.protocol === 'http:' ? 'http' : ''
+          const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase()
+          // v3.4.0：token 只属于它所属的实例；端口/主机/协议换了就绝不能继续用旧链接。
+          if (scheme === this.endpoint.scheme && port === this.endpoint.port && host === this.endpoint.host.toLowerCase()) {
+            return external
+          }
+        } catch {
+          // 非法 URL 忽略，回退到当前端口的启动日志
+        }
+      }
+    }
     try {
       const parsed = parseLaunchUrl(readFileSync(this.launchLog, 'utf8'))
       // 新 token 出现 ⇒ 上一轮"回退候选"作废（它属于另一个进程）
@@ -1457,6 +1484,9 @@ export class DshServiceManager {
     if (await this.probe()) {
       return { kind: 'online' }
     }
+    if (this.opts.external === true) {
+      return { kind: 'failed', message: t('svc.externalOffline', this.i18nVars()) }
+    }
     if (!this.opts.autoStart && !forceStart) {
       return { kind: 'failed', message: t('svc.ensureOffline', this.i18nVars()) }
     }
@@ -1518,6 +1548,7 @@ export class DshServiceManager {
    * 已 dispose 或已启动（child 存活）则忽略。命令为空时抛错。
    */
   start(): void {
+    if (this.opts.external === true) return
     this.spawnRetried = false
     // 新一次启动：丢弃上一轮的失败证据（否则陈旧证据会被超时分支当成本次原因报出去）
     this.spawnEvidence = null
@@ -1611,6 +1642,9 @@ export class DshServiceManager {
    * （外部 DSH 实例/升级前遗留的无注册表旧实例）——调用方据此走确认路径，不静默杀。
    */
   async restartManaged(waitFreeMs: number = 12000): Promise<'ok' | 'external'> {
+    if (this.opts.external === true) {
+      return (await this.probe()) ? 'external' : 'ok'
+    }
     const killed = await this.deps.killManaged(this.port)
     if (killed === 0) {
       // 无受管残留：端口没人应答直接放行；有应答说明占用者不是本插件拉起的 → 交给调用方确认

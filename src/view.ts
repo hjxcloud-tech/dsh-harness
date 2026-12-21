@@ -283,15 +283,20 @@ export class DshView extends ItemView {
    */
   private renderTokenBlockedCard(): void {
     if (this.waitCard !== null || !this.contentEl.isConnected) return
+    const external = this.plugin.isExternalConnection()
     const card = this.contentEl.createDiv({ cls: 'dsh-blocked-card' })
-    card.createEl('h3', { text: t('view.token.title') })
-    card.createEl('p', { text: t('view.token.desc', { addr: this.plugin.dshEndpointLabel() }) })
-    card.createEl('p', { cls: 'dsh-detail', text: t('view.token.hint') })
-    const actions = card.createDiv({ cls: 'dsh-blocked-actions' })
-    const restart = actions.createEl('button', { cls: 'mod-cta', text: t('view.token.restart') })
-    restart.addEventListener('click', () => {
-      void this.plugin.restartDshService()
+    card.createEl('h3', { text: t(external ? 'view.externalToken.title' : 'view.token.title') })
+    card.createEl('p', {
+      text: t(external ? 'view.externalToken.desc' : 'view.token.desc', { addr: this.plugin.dshEndpointLabel() }),
     })
+    card.createEl('p', { cls: 'dsh-detail', text: t(external ? 'view.externalToken.hint' : 'view.token.hint') })
+    const actions = card.createDiv({ cls: 'dsh-blocked-actions' })
+    if (!external) {
+      const restart = actions.createEl('button', { cls: 'mod-cta', text: t('view.token.restart') })
+      restart.addEventListener('click', () => {
+        void this.plugin.restartDshService()
+      })
+    }
     const browser = actions.createEl('button', { text: t('view.blocked.openBrowser') })
     browser.addEventListener('click', () => this.plugin.openDshInBrowser())
     const retry = actions.createEl('button', { text: t('view.blocked.retry') })
@@ -478,7 +483,8 @@ export class DshView extends ItemView {
       // v2.4.4（真机日志实锤的两条）：① 探测三态，'unknown'（服务刚重启时 GET 会失败）也按需等待，
       // 绝不再因"探测失败"就当无需认证；② 需要认证而地址仍无 token 时**直接不渲染**（裸地址必 401 白屏）。
       const probe = await this.plugin.service.panelNeedsAuth()
-      if (probe !== 'open') {
+      // v3.4.0：外部实例且没有 token 时不等 120 秒——直接进入可操作的引导卡。
+      if (probe !== 'open' && !(this.plugin.isExternalConnection() && !this.plugin.dshEmbedFrameUrl().includes('token='))) {
         await this.waitEmbedReady()
       }
       if (!this.plugin.dshEmbedFrameUrl().includes('token=')) {

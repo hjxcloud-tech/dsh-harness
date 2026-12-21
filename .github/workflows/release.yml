@@ -68,7 +68,11 @@ jobs:
             --title "$tag" \
             --notes "DeepSeek Harness Obsidian plugin $tag
 
-          What's new in 3.3.10:
+          What's new in 3.4.0:
+          - Connect an existing DSH: scan loopback ports of an already running dsh web or desktop instance, then paste its token launch URL; an external instance is connect-only and is never started, stopped, updated or uninstalled
+          - Added an optional per-vault instance: give the current vault its own DSH_HOME and free port, seeded with credentials/settings from the previous home; sharing stays the default, and disabling restores the previous DSH_HOME and port
+
+          Earlier in 3.3.10:
           - Bridge settings now follow the two directions: selection sending (Obsidian → DSH) is its own option (auto-send, right-click/command only, or off); opening DSH outputs (DSH → Obsidian) has a separate switch; shortcut passthrough is labelled as DSH panel → Obsidian only; the ineffective open-panel-after-send switch is removed. Old settings migrate automatically
           - More robust one-click install and uninstall: a configured install directory and an existing official global CLI are recognised and reused instead of reinstalled; an already configured gh-proxy or custom mirror is no longer wrapped again; uninstall now checks the npm global package before and after, never removes a dsh from another source, and reports any remainder
           - Withdrew automatic detection and reuse of DSH Desktop's bundled CLI on Windows: a leftover or broken desktop directory is no longer mistaken for a usable install; source checkouts, the official global CLI on PATH, and custom startup commands are unaffected
