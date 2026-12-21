@@ -8,7 +8,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { bridgeStateFile } from './bridge-state-dir'
+import { bridgeSessionStateFile } from './bridge-state-dir'
 
 export const BRIDGE_LIVE_FILE = 'bridge-live.json'
 /** 心跳有效期：超过即视为断开（宿主半内联常量须与此保持一致）。 */
@@ -24,8 +24,13 @@ export interface BridgeLiveState {
   updatedAt: number
 }
 
-export function bridgeLiveStatePath(home: string, profile: string = 'web'): string {
-  return bridgeStateFile(home, profile, BRIDGE_LIVE_FILE)
+export function bridgeLiveStatePath(
+  home: string,
+  profile: string = 'web',
+  sessionId?: string,
+  instancePid?: number,
+): string {
+  return bridgeSessionStateFile(home, profile, sessionId, BRIDGE_LIVE_FILE, instancePid)
 }
 
 export function makeBridgeLiveState(input: { sessionId: string; vaultRoot?: string; now?: number }): BridgeLiveState {
@@ -42,8 +47,10 @@ export function writeBridgeLiveState(
   home: string,
   profile: string,
   state: BridgeLiveState,
+  sessionId?: string,
+  instancePid?: number,
 ): { ok: boolean; path: string; error?: string } {
-  const path = bridgeLiveStatePath(home, profile)
+  const path = bridgeLiveStatePath(home, profile, sessionId, instancePid)
   try {
     mkdirSync(dirname(path), { recursive: true })
     const tmp = `${path}.tmp-${Date.now()}-${Math.floor(Math.random() * 1e6)}`
@@ -60,8 +67,10 @@ export function readBridgeLiveState(
   home: string,
   profile: string = 'web',
   now: number = Date.now(),
+  sessionId?: string,
+  instancePid?: number,
 ): BridgeLiveState | null {
-  const path = bridgeLiveStatePath(home, profile)
+  const path = bridgeLiveStatePath(home, profile, sessionId, instancePid)
   try {
     if (!existsSync(path)) return null
     const raw = JSON.parse(readFileSync(path, 'utf8')) as Partial<BridgeLiveState>
@@ -80,9 +89,14 @@ export function readBridgeLiveState(
   }
 }
 
-export function clearBridgeLiveState(home: string, profile: string = 'web'): void {
+export function clearBridgeLiveState(
+  home: string,
+  profile: string = 'web',
+  sessionId?: string,
+  instancePid?: number,
+): void {
   try {
-    rmSync(bridgeLiveStatePath(home, profile), { force: true })
+    rmSync(bridgeLiveStatePath(home, profile, sessionId, instancePid), { force: true })
   } catch {
     // 清理失败不影响主流程；宿主半 TTL 兜底
   }

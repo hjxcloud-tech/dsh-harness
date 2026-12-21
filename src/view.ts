@@ -776,15 +776,24 @@ export class DshView extends ItemView {
     // 状态指示点：accent 呼吸（服务离线，等待唤醒）
     main.createDiv({ cls: 'dsh-asleep-dot' })
     main.createEl('h2', { cls: 'dsh-asleep-name', text: t('view.asleep.name') })
-    main.createEl('p', { cls: 'dsh-asleep-status', text: t(suspended ? 'view.asleep.suspended' : 'view.asleep.status') })
+    const external = this.plugin.isExternalConnection()
+    main.createEl('p', {
+      cls: 'dsh-asleep-status',
+      text: t(external ? 'view.asleep.externalStatus' : suspended ? 'view.asleep.suspended' : 'view.asleep.status'),
+    })
     if (message !== '' && !suspended) {
       main.createEl('p', { cls: 'dsh-asleep-reason', text: t('view.asleep.reason', { msg: humanize(message) }) })
     }
 
-    // 主操作：唤醒干活（拉长占一行）
+    // 主操作：托管模式唤醒实例；外部 DSH 模式只重新探测，不启动任何进程。
     const primary = main.createDiv({ cls: 'dsh-actions dsh-asleep-primary' })
-    const wake = primary.createEl('button', { cls: 'dsh-cta', text: t('view.asleep.wake') })
-    wake.addEventListener('click', () => void this.plugin.resumeDshService())
+    if (external) {
+      const retry = primary.createEl('button', { cls: 'dsh-cta', text: t('view.asleep.externalRetry') })
+      retry.addEventListener('click', () => void this.refresh())
+    } else {
+      const wake = primary.createEl('button', { cls: 'dsh-cta', text: t('view.asleep.wake') })
+      wake.addEventListener('click', () => void this.plugin.resumeDshService())
+    }
 
     // 次要操作：问问AI / 更多设置
     const secondary = main.createDiv({ cls: 'dsh-actions dsh-asleep-secondary' })
@@ -800,7 +809,10 @@ export class DshView extends ItemView {
     })
 
     // 小提示（放最下，贴底）
-    box.createEl('p', { cls: 'dsh-detail dsh-asleep-hint', text: t('view.asleep.hint') })
+    box.createEl('p', {
+      cls: 'dsh-detail dsh-asleep-hint',
+      text: t(external ? 'view.asleep.externalHint' : 'view.asleep.hint'),
+    })
   }
   private async askAiAboutError(message: string, cmdText: string): Promise<void> {
     const diag =
@@ -816,9 +828,14 @@ export class DshView extends ItemView {
   }
 
   /** 一键安装：先询问安装路径（用户意向），确认后执行并刷新视图；进度经 InstallProgressModal 弹窗展示。 */
-  private installAndRefresh(btn: HTMLElement): void {
+  private async installAndRefresh(btn: HTMLElement): Promise<void> {
     btn.setAttribute('disabled', '')
     btn.textContent = t('view.install.preparing')
+    if (!(await this.plugin.confirmGlobalInstall())) {
+      btn.removeAttribute('disabled')
+      btn.textContent = t('view.install.btn')
+      return
+    }
     const modal = new InstallProgressModal(this.app)
     modal.open()
     const report = (step: string, percent?: number): void => {

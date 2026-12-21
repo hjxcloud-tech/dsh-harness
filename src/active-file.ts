@@ -14,7 +14,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { countWords } from './source-tag'
-import { bridgeStateFile } from './bridge-state-dir'
+import { bridgeSessionStateFile } from './bridge-state-dir'
 
 /** 桥接包目录内的当前笔记状态文件名（与桥接插件内联读取路径一致）。 */
 export const ACTIVE_FILE_STATE_FILE = 'active-file.json'
@@ -42,8 +42,13 @@ export interface ActiveFileState {
 }
 
 /** 当前 profile 的 active-file 状态文件路径（v3.3.0：%TEMP% 的桥接状态目录，按 home+profile 哈希隔离）。 */
-export function activeFileStatePath(home: string, profile: string = 'web'): string {
-  return bridgeStateFile(home, profile, ACTIVE_FILE_STATE_FILE)
+export function activeFileStatePath(
+  home: string,
+  profile: string = 'web',
+  sessionId?: string,
+  instancePid?: number,
+): string {
+  return bridgeSessionStateFile(home, profile, sessionId, ACTIVE_FILE_STATE_FILE, instancePid)
 }
 
 /** 粗粒度字数统计：中文按字、英文/数字按词（仅用于给模型一个体量提示，不参与编辑范围）。 */
@@ -86,8 +91,10 @@ export function writeActiveFileState(
   home: string,
   profile: string,
   state: ActiveFileState,
+  sessionId?: string,
+  instancePid?: number,
 ): { ok: boolean; path: string; error?: string } {
-  const path = activeFileStatePath(home, profile)
+  const path = activeFileStatePath(home, profile, sessionId, instancePid)
   try {
     mkdirSync(dirname(path), { recursive: true })
     const tmp = `${path}.tmp-${Date.now()}-${Math.floor(Math.random() * 1e6)}`
@@ -105,8 +112,10 @@ export function readActiveFileState(
   profile: string = 'web',
   now: number = Date.now(),
   ttlMs: number = ACTIVE_FILE_TTL_MS,
+  sessionId?: string,
+  instancePid?: number,
 ): ActiveFileState | null {
-  const path = activeFileStatePath(home, profile)
+  const path = activeFileStatePath(home, profile, sessionId, instancePid)
   try {
     if (!existsSync(path)) return null
     const raw = JSON.parse(readFileSync(path, 'utf8')) as Partial<ActiveFileState>
@@ -133,9 +142,14 @@ export function readActiveFileState(
 }
 
 /** 清空状态（关闭面板/关闭桥接/切换关闭自动关联时调用；幂等）。 */
-export function clearActiveFileState(home: string, profile: string = 'web'): void {
+export function clearActiveFileState(
+  home: string,
+  profile: string = 'web',
+  sessionId?: string,
+  instancePid?: number,
+): void {
   try {
-    rmSync(activeFileStatePath(home, profile), { force: true })
+    rmSync(activeFileStatePath(home, profile, sessionId, instancePid), { force: true })
   } catch {
     // 清理失败不影响主流程；桥接侧还有 TTL 兜底
   }

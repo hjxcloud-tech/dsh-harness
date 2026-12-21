@@ -68,7 +68,17 @@ jobs:
             --title "$tag" \
             --notes "DeepSeek Harness Obsidian plugin $tag
 
-          What's new in 3.4.0:
+          What's new in 3.4.1:
+          - Fixed quick-maintenance risks with external and multiple instances: external mode no longer allows backup, repair or compatibility fallback that could stop an instance; in managed mode backup/repair briefly stop only the managed instance on the current port, not every DSH on the machine
+          - Bridge runtime state is now session-scoped: active-note and heartbeat state from different sessions sharing one DSH_HOME/profile no longer overwrite each other, and the Vault root and file path are validated; legacy global state remains compatible
+          - Clearer current target: the DSH status bar and connection card show the current instance’s mode, endpoint, PID, DSH_HOME and profile; selection/bridge routing prefers the most recently active DSH panel
+          - Unified “external DSH” wording and switching: switching from Managed to External DSH now confirms and stops the current managed instance; when none is found it says so and never starts another port
+          - External DSH experience tightened: the offline panel and top status use external DSH wording; managed-only settings/buttons are disabled and explained in external mode; one-click setup now confirms that it stops every local DSH instance; switching a shared instance warns that other windows go offline too
+          - Bridge state is also isolated by local instance PID: two local instances sharing a DSH_HOME/profile and even the same sessionId keep their own active-note and heartbeat state; wildcard fallback is PID-scoped too, and legacy state paths still work as fallback
+          - Scan and choose when switching to external DSH: the dialog lists detected external DSH by port/PID in a dropdown; when none is found it says so; the managed option now says “using the configured port”, and the duplicate current-connection summary is removed
+          - Settings copy simplified: bridge, backup and repair descriptions now summarize the function, with separate lines for options; the internal requested/actual mode line is removed from bridge status in favour of readable states and errors
+
+          Earlier in 3.4.0:
           - Connect an existing DSH: scan loopback ports of an already running dsh web or desktop instance, then paste its token launch URL; an external instance is connect-only and is never started, stopped, updated or uninstalled
           - Added an optional per-vault instance: give the current vault its own DSH_HOME and free port, seeded with credentials/settings from the previous home; sharing stays the default, and disabling restores the previous DSH_HOME and port
 

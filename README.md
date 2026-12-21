@@ -11,9 +11,9 @@
 
 > **Status: released** · **Desktop only** (Windows / macOS / Linux preview) · [English](#en) · [中文](#zh)
 
-**DSH for Obsidian: embedded native DSH Web UI, integrated DSH management, and two-way DSH–Obsidian bridging for text, files, shortcuts, and more.**
+**DSH for Obsidian: embedded native DSH Web UI, integrated DSH management, multi-instance control, and two-way DSH–Obsidian bridging for text, files, shortcuts, and more.**
 
-**DSH for Obsidian：内嵌原生 Web UI，整合DSH管理功能，实现DSH-OB 文字、文件、快捷键等双向桥接。**
+**DSH for Obsidian：内嵌原生 Web UI，整合DSH管理功能，支持多实例控制，实现DSH-OB 文字、文件、快捷键等双向桥接。**
 
 ---
 
@@ -21,23 +21,24 @@
 
 ## English
 
-DSH for Obsidian is a desktop plugin that embeds the native [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) Web UI in Obsidian, integrates DSH management (install, service, updates, backup), and bridges text, files, shortcuts, and more between Obsidian and DSH — without modifying DSH source.
+DSH for Obsidian is a desktop plugin that embeds the native [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) Web UI in Obsidian, integrates DSH management (install, service, updates, backup), supports multi-instance control, and bridges text, files, shortcuts, and more between Obsidian and DSH — without modifying DSH source.
 
 ### Features
 
 **DSH Manager**
 - **One-click setup** — detects an existing DSH or installs it with the matching Node, git, and pnpm prepared.
-- **Service control** — silent start, auto-start, detached mode, restart/stop/reconnect, custom endpoints, HTTPS, and optional LAN access.
-- **Connect an existing DSH** — attach to an already running `dsh web` or desktop instance: scan local DSH ports (pick one when several exist) and paste its token launch URL. Connect only: never starts, stops or modifies the running process.
-- **Per-vault instance** — optionally give the current vault its own `DSH_HOME` (`~/.dsh-obsidian/vaults/…`) and free port, seeded with credentials/settings from the previous home; disabling restores the previous `DSH_HOME` and port. The **Current connection** row shows the actual endpoint, PID, data directory and profile.
-- **Updates and isolation** — per-profile bridge and port, official-release update channels, and no silent updates.
-- **Backup, repair and diagnostics** — durable backups, repair from a chosen backup with a safety copy first, and startup/compatibility diagnostics.
+- **Service control** — silent start, auto-start, detached mode and restart/reconnect for the current instance; stopping lets you pick the current or all DSH processes; custom endpoints, HTTPS, and optional LAN access.
+- **External DSH** — attach to an already running `dsh web` or desktop instance: scan local DSH ports (pick one when several exist) and paste its token launch URL. Connect only: never starts, stops or modifies the running process. Switching from Managed DSH scans first and offers a dropdown of detected external DSH; if none is found it says so, and after confirmation the current managed instance is stopped. Managed-only settings and actions are disabled and explained.
+- **Per-vault instance** — optionally give the current vault its own `DSH_HOME` (`~/.dsh-obsidian/vaults/…`) and free port, seeded with credentials/settings from the previous home; disabling restores the previous `DSH_HOME` and port.
+- **Current instance and safety** — the DSH status bar and connection card show the current target (mode, endpoint, PID, data directory, profile). Backup and repair affect only the current target and pause only the managed instance on the current port; external DSH mode disables backup, repair and compatibility fallback; bridge state is scoped per session and local instance PID.
+- **Updates and isolation** — per-profile bridge and port, official-release update channels, and no silent updates; global DSH install/update/cleanup warns when it affects all instances.
+- **Backup, repair and diagnostics** — durable backups and repair from a chosen backup with a safety copy first, limited to the current managed instance; external DSH is never stopped; startup/compatibility diagnostics.
 
 **Connector**
 - **Native DSH Web UI** — the real DSH interface embedded in Obsidian, theme-following, with 0.5×–2.0× zoom.
-- **Text and selections** — a selection sends its path, line/column and word count to the DSH composer (never the selected text); choose auto-send, right-click/command only, or off.
+- **Text and selections** — a selection sends its path, line/column and word count to the current DSH panel’s composer (never the selected text); choose auto-send, right-click/command only, or off.
 - **Notes and files** — `@` recommends notes, the current note can be associated as context, and DSH vault paths, `[[wikilinks]]`, changed-file cards and artifact cards open in Obsidian.
-- **Shortcuts** — Obsidian global shortcuts still work while focus is inside the DSH panel; editing keys stay in DSH.
+- **Shortcuts** — Obsidian global shortcuts still work while focus is inside the current DSH panel; editing keys stay in DSH.
 - **Scope and permissions** — a bridge master switch and separate open/write permissions; only the session connected to the panel is affected, expiring about 10 seconds after disconnect.
 
 ### Requirements & install
@@ -61,7 +62,7 @@ DSH for Obsidian is a desktop plugin that embeds the native [DeepSeek Harness](h
 | HTTPS certificate / private key / CA paths | empty | PEM file paths (not contents). Certificate and key become `--tls-cert` / `--tls-key`; the optional CA path is only for the plugin's own check. Fill the CA path when leaf and issuer are separate files |
 | DSH profile | web | Existing profile or a new name (asks first). Built-in acp / headless / sdk / sdk-minimal profiles cannot be created |
 | DSH data directory (DSH_HOME) | empty (`~/.dsh`) | Set a directory such as `~/.dsh-obsidian` to isolate sessions, storages, profiles and installed plugins. Switching profile alone does not isolate data; switching restarts the service and never deletes the old directory |
-| Connection mode | Managed DSH | Managed: the plugin starts and manages DSH on the current port (default 3080). Connect to existing DSH: use an already running instance without modifying its process |
+| Connection mode | Managed DSH | Managed: the plugin starts and manages DSH on the current port (default 3080). External DSH: connect to an already running instance without modifying its process |
 | External launch URL | empty | Token URL printed by the running `dsh web`; host, port and scheme follow it. Leave empty to try the previous launch log |
 | Per-vault instance | off | Give this vault its own `DSH_HOME` under `~/.dsh-obsidian/vaults` and a free port, seeded with credentials/settings from the previous home; disable restores the previous `DSH_HOME` and port |
 | Auto-start / detached process | on / on | Start DSH when the panel opens; keep it running after Obsidian exits. Both apply immediately. With detached off, DSH exits cleanly when Obsidian exits |
@@ -98,7 +99,7 @@ DSH for Obsidian is a desktop plugin that embeds the native [DeepSeek Harness](h
 | TLS errors (`DEPTH_ZERO_SELF_SIGNED_CERT`, `UNABLE_TO_VERIFY_LEAF_SIGNATURE`) | Use the certificate PEM path; for separate leaf/CA files fill the CA path or build a fullchain. Import the root into the OS trust store for the iframe |
 | Phone still distrusts the certificate | Trust `rootCA.pem` on the device; regenerating the certificate replaces the old one. Keep the computer awake while connected |
 | DSH update seems stuck | npm writes ~1.1 GB of files; it can take 5–12 minutes even with a warm cache. Let it finish and verify the installed package version |
-| External DSH not found, or the panel asks for a launch URL | Start that DSH first. In Settings → Service runtime → Connection → Connection mode choose **Connect to existing DSH**, click **Scan and fill**, and paste the token URL printed by `dsh web`. If the bridge was just installed, restart the external instance once |
+| External DSH not found, or the panel asks for a launch URL | Start that DSH first. In Settings → Service runtime → Connection → Connection mode choose **External DSH**, click **Scan and fill**, and paste the token URL printed by `dsh web`. If the bridge was just installed, restart the external instance once |
 
 ### Development
 ```bash
@@ -121,30 +122,31 @@ Thanks to the [DeepSeek](https://github.com/deepseek-ai/deepseek-harness) and [O
 
 ## 中文
 
-DSH for Obsidian 是一个桌面插件：在 Obsidian 内嵌 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）原生 Web UI，整合 DSH 安装、服务、更新、备份等管理功能，并实现 Obsidian 与 DSH 之间的文字、文件、快捷键等双向桥接；不修改 DSH 源码。
+DSH for Obsidian 是一个桌面插件：在 Obsidian 内嵌 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）原生 Web UI，整合 DSH 安装、服务、更新、备份等管理功能，支持多实例控制，并实现 Obsidian 与 DSH 之间的文字、文件、快捷键等双向桥接；不修改 DSH 源码。
 
 ### 功能
 
 **DSH 管理器**
 - **一键配置**：识别已有 DSH；未安装时备好匹配的 Node、git 与 pnpm，并安装 DSH。
-- **服务管理**：静默启动、自动启动、独立常驻、重启/结束/重连、自定义端点、HTTPS 与可选局域网访问。
-- **连接已有 DSH**：可接入已运行的 `dsh web` 或桌面版实例：扫描本机端口（多个实例时选择要连的一个），粘贴带 token 的启动链接。只连接，不修改现有进程。
-- **每库独立实例**：可为当前库启用独立 `DSH_HOME`（`~/.dsh-obsidian/vaults/…`）与空闲端口，并复制原目录的凭据与设置；关闭后恢复原 `DSH_HOME` 与端口。「当前连接」会显示实际端点、PID、数据目录与 Profile。
-- **更新与隔离**：每个 Profile 的桥接与端口、官方发布更新通道，绝不静默安装。
-- **备份、修复与诊断**：一键持久备份、从选定备份修复（先留安全备份）、启动与适配诊断。
+- **服务管理**：静默启动、自动启动、独立常驻，以及当前实例的重启/重连；结束进程时可选当前或全部 DSH；支持自定义端点、HTTPS 与可选局域网访问。
+- **外部 DSH**：可接入已运行的 `dsh web` 或桌面版实例：扫描本机端口（多个实例时选择要连的一个），粘贴带 token 的启动链接。只连接，不修改现有进程。从托管 DSH 切换时会先扫描，并用下拉框选择检测到的外部 DSH；没有外部 DSH 时会明确提示，确认后停止当前受管实例。仅托管可用的设置与操作会置灰并说明。
+- **每库独立实例**：可为当前库启用独立 `DSH_HOME`（`~/.dsh-obsidian/vaults/…`）与空闲端口，并复制原目录的凭据与设置；关闭后恢复原 `DSH_HOME` 与端口。
+- **当前实例与安全边界**：DSH 状态栏与连接卡显示当前操作对象（模式、端点、PID、数据目录、Profile）。备份与修复仅作用于当前目标，只暂停当前端口的受管实例；外部 DSH 模式禁用备份、修复与兼容回退；桥接状态按会话与本机实例 PID 隔离。
+- **更新与隔离**：每个 Profile 的桥接与端口、官方发布更新通道，绝不静默安装；全局 DSH 安装/更新/清理前会提示将影响全部实例。
+- **备份、修复与诊断**：一键持久备份、从选定备份修复（先留安全备份），仅针对当前受管实例；不会停止外部 DSH；启动与适配诊断。
 
 **连接器**
 - **原生 DSH Web UI**：在 Obsidian 中嵌入真实 DSH 界面，外观跟随主题，支持 0.5×–2.0× 缩放。
-- **文字与选区**：框选后把路径、行列与字数填入 DSH 聊天框（不传原文）；可选自动发送、仅右键/命令或关闭。
+- **文字与选区**：框选后把路径、行列与字数填入当前 DSH 面板的聊天框（不传原文）；可选自动发送、仅右键/命令或关闭。
 - **笔记与文件**：`@` 推荐笔记；可关联当前笔记作为上下文；DSH 中的库内路径、`[[双链]]`、改动文件卡片与产物卡片在 Obsidian 打开。
-- **快捷键**：光标在 DSH 面板内时 Obsidian 全局快捷键仍可用；编辑键留在 DSH。
+- **快捷键**：光标在当前 DSH 面板内时 Obsidian 全局快捷键仍可用；编辑键留在 DSH。
 - **作用域与权限**：桥接总开关、独立的打开/写入权限；只对面板当前连接的会话生效，断开约 10 秒后失效。
 
 ### 环境要求与安装
 - Obsidian **桌面版 v1.7.2+**；支持 Windows 与 macOS，Linux 为预览支持。
 - DSH 实测适配区间：**0.1.5-rc.1 – 0.3.0-rc.4**。DSH 0.3.0 要求 Node `^24.22.3 || >=26.13.1`，一键配置会自动准备匹配的 Node；超出区间不作承诺。
 - DSH 模型 API key：默认 DeepSeek 官方 API，也可配置 OpenAI/Anthropic 兼容端点或本地模型。
-- 安装：社区商店（设置 → 第三方插件 → 浏览 → 搜索「DeepSeek Harness」）；本机已有 DSH 时用「一键检测配置」；已有 DSH 正在运行时可在「服务运行 → 连接 → 连接方式」选择「连接已有 DSH」；或源码构建（`npm install && npm run build`）。
+- 安装：社区商店（设置 → 第三方插件 → 浏览 → 搜索「DeepSeek Harness」）；本机已有 DSH 时用「一键检测配置」；已有 DSH 正在运行时可在「服务运行 → 连接 → 连接方式」选择「外部 DSH」；或源码构建（`npm install && npm run build`）。
 
 **Linux 预览说明。** 进程组管理、PATH 处理与证书双信任库均已实现；Linux CI 会运行单元测试，但尚未在真实 Ubuntu/Debian 硬件上验收。
 - Node 使用目标 DSH 要求的版本；一键配置可在 `~/.dsh-obsidian/node` 准备便携 Node。
@@ -161,7 +163,7 @@ DSH for Obsidian 是一个桌面插件：在 Obsidian 内嵌 [DeepSeek Harness](
 | HTTPS 证书 / 私钥 / CA 路径 | 空 | PEM 文件路径（非内容）。证书和私钥作为 `--tls-cert` / `--tls-key`；CA 路径可选，仅用于插件自身校验。leaf 与签发者分文件时请填 CA 路径 |
 | DSH Profile（配置档） | web | 选择已有 Profile 或新建（切换前确认）；内置 acp / headless / sdk / sdk-minimal 不可新建 |
 | DSH 数据目录（DSH_HOME） | 空（`~/.dsh`） | 填独立目录（如 `~/.dsh-obsidian`）可隔离 sessions、storages、profiles 与已装插件。只切换 Profile 不会隔离数据；切换会重启服务，旧目录不删除 |
-| 连接方式 | 托管 DSH | 托管：由插件在当前端口（默认 3080）拉起并管理 DSH；连接已有 DSH：使用已运行的外部实例，不修改现有进程 |
+| 连接方式 | 托管 DSH | 托管：由插件在当前端口（默认 3080）拉起并管理 DSH；外部 DSH：使用已运行的实例，不修改现有进程 |
 | 外部启动链接 | 空 | 已在运行的 `dsh web` 打印的带 token 链接；会同步主机、端口与协议。留空时尝试上次启动日志 |
 | 每库独立实例 | 关 | 为当前库启用独立 `DSH_HOME`（`~/.dsh-obsidian/vaults/…`）与空闲端口，并复制原目录的凭据与设置；关闭后恢复原 `DSH_HOME` 与端口 |
 | 自动启动 / 进程独立常驻 | 开 / 开 | 打开面板时端点无服务则拉起；常驻开启时 Obsidian 退出后 DSH 继续运行。两项即时生效；常驻关闭时直接关闭 Obsidian 会优雅结束 DSH |
@@ -198,7 +200,7 @@ DSH for Obsidian 是一个桌面插件：在 Obsidian 内嵌 [DeepSeek Harness](
 | TLS 报 `DEPTH_ZERO_SELF_SIGNED_CERT`、`UNABLE_TO_VERIFY_LEAF_SIGNATURE` 等 | 证书框填证书 PEM 路径；leaf 与 CA 分离时填 CA 路径或合成 fullchain；内嵌面板还要求根证书进入系统信任库 |
 | 手机仍不信任证书 | 在设备上信任 `rootCA.pem`；重新生成证书会替换旧证书；使用期间电脑保持唤醒 |
 | DSH 更新看似卡住 | npm 要写入约 1.1 GB 文件，热缓存下也可能需要 5–12 分钟；等待完成，并检查已安装包的版本 |
-| 找不到外部 DSH，或面板提示需要启动链接 | 先启动外部 DSH；在「服务运行 → 连接 → 连接方式」选择「连接已有 DSH」，点「扫描并填入」，粘贴 `dsh web` 启动输出里的带 token 链接。若刚写入桥接，请先重启该外部实例一次 |
+| 找不到外部 DSH，或面板提示需要启动链接 | 先启动外部 DSH；在「服务运行 → 连接 → 连接方式」选择「外部 DSH」，点「扫描并填入」，粘贴 `dsh web` 启动输出里的带 token 链接。若刚写入桥接，请先重启该外部 DSH 一次 |
 
 ### 开发
 ```bash

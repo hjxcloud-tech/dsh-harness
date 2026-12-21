@@ -248,8 +248,8 @@ export class DshSettingTab extends PluginSettingTab {
   private externalLaunchDraft: string = ''
   /** 「诊断 → 连接地址」行：端点相关控件变更后就地刷新它的展示串（不整页重画，避免打断输入）。 */
   private connRowSetting: Setting | null = null
-  /** 「连接 → 当前连接」摘要行（异步读端口 PID 后回填）。 */
-  private connectionSummarySetting: Setting | null = null
+  /** 顶部 DSH 状态栏刷新（端点变化后就地重读，不重画整个设置页）。 */
+  private refreshStatusBar: (() => void) | null = null
 
   constructor(app: App, private readonly plugin: DshHarnessPlugin) {
     super(app, plugin)
@@ -267,23 +267,13 @@ export class DshSettingTab extends PluginSettingTab {
   /** 就地刷新「连接地址」行（端点四项任一变更后调用；只改 desc，不重画整页）。 */
   private refreshEndpointRow(): void {
     this.connRowSetting?.setDesc(endpointLabel(endpointFromSettings(this.plugin.settings)))
-    this.refreshConnectionSummary()
-  }
-
-  /** v3.4.0：当前连接摘要（模式 / 端点 / PID / 数据目录 / Profile），异步回填。 */
-  private refreshConnectionSummary(): void {
-    const setting = this.connectionSummarySetting
-    if (setting === null) return
-    setting.setDesc(t('settings.connection.current.reading'))
-    void this.plugin.describeCurrentConnection().then((text) => {
-      if (this.connectionSummarySetting === setting) setting.setDesc(text)
-    })
+    this.refreshStatusBar?.()
   }
 
   display(): void {
     const { containerEl } = this
     containerEl.empty()
-    this.connectionSummarySetting = null
+    this.refreshStatusBar = null
     this.dshHomeDraft = this.plugin.settings.dshHome
     this.externalLaunchDraft = this.plugin.settings.externalLaunchUrl
     // 设置页容器类名：styles.css 据此对全部行控件强制上下居中（按钮/输入框/下拉框）
@@ -304,7 +294,7 @@ export class DshSettingTab extends PluginSettingTab {
       return el
     }
     const basicCard = addCard(addSection('settings.section.basic'))
-    const quickEl = addSection('settings.section.quick')
+    const quickEl = addSection('settings.section.quick', 'settings.section.quick.desc')
     const quickControlCard = addCard(quickEl, 'settings.quick.group.control')
     const quickMaintCard = addCard(quickEl, 'settings.quick.group.maintain')
     const bridgeEl = addSection('settings.section.send', 'settings.section.send.desc')
@@ -320,8 +310,8 @@ export class DshSettingTab extends PluginSettingTab {
     // 远程访问并入服务端点卡片：先在卡片末尾占位（随后在端点字段之后移到末尾）
     const serviceRemoteBlock = serviceEndpointCard.createDiv({ cls: 'dsh-settings-subblock' })
     serviceRemoteBlock.createDiv({ cls: 'dsh-card-subtitle', text: t('settings.service.group.remote') })
-    const profileCard = addCard(addSection('settings.section.profile'))
-    const updateCard = addCard(addSection('settings.section.update'))
+    const profileCard = addCard(addSection('settings.section.profile', 'settings.section.profile.desc'))
+    const updateCard = addCard(addSection('settings.section.update', 'settings.section.update.desc'))
     const compatCard = addCard(addSection('settings.section.compat'))
     const diagCard = addCard(addSection('settings.diag.title'))
 
@@ -339,15 +329,17 @@ export class DshSettingTab extends PluginSettingTab {
       .setName(t('settings.status.title'))
       .setDesc(t('settings.status.reading'))
       .setClass('dsh-bridge-status-row')
-      .addButton((b) =>
+      .addButton((b) => {
         b.setButtonText(t('settings.status.check')).onClick(async () => {
           b.setDisabled(true)
           b.setButtonText(t('settings.status.checking'))
           await this.plugin.checkUpdates()
           b.setDisabled(false)
           b.setButtonText(t('settings.status.check'))
-        }),
-      )
+        })
+        if (this.plugin.settings.connectionMode === 'external') b.setDisabled(true)
+        return b
+      })
     // 统一构建 descEl：状态文本 + 「更新日志」超链接（append，避免被覆盖）
     statusSetting.descEl.empty()
     const renderStatus = (label: string): void => {
@@ -363,26 +355,40 @@ export class DshSettingTab extends PluginSettingTab {
         this.plugin.openInBrowser(this.plugin.getDshReleasesUrl())
       })
     }
-    renderStatus(t('settings.status.reading'))
     // 横幅 = DSH 状态 + 适配判定（v2.6.0 需求①：本机版本与插件是否适配，一眼可见，不必点开设置找）
     // v2.8.4：适配判定**只在这里静默呈现**（连同下面「当前适配状态」一行），插件不再弹任何提示框。
-    void Promise.all([this.plugin.getDshStatus(), this.plugin.getCompatSnapshot()]).then(([s, c]) => {
-      let text: string
-      if (!s.installed) {
-        text = t('settings.status.notInstalled')
-      } else if (s.online) {
-        text = s.version !== t('up.unknown') ? t('settings.status.installedVer', { v: s.version }) : t('settings.status.installed')
-      } else {
-        text = t('settings.status.stopped')
-      }
-      const tone = !c
-        ? t('compat.tone.unknown')
-        : c.issue === null
-          ? t(c.level === 'unknown' ? 'compat.tone.unknown' : 'compat.tone.ok')
-          : t(`compat.tone.${c.issue}`)
-      statusSetting.descEl.empty()
-      renderStatus(`${text} · ${tone}`)
-    })
+    const refreshStatus = (): void => {
+      renderStatus(t('settings.status.reading'))
+      void Promise.all([this.plugin.getDshStatus(), this.plugin.getCompatSnapshot(), this.plugin.describeCurrentConnection()]).then(([s, c, target]) => {
+        let text: string
+        const external = this.plugin.settings.connectionMode === 'external'
+        if (external) {
+          text = s.online ? t('settings.status.externalOnline') : t('settings.status.externalOffline')
+        } else if (!s.installed) {
+          text = t('settings.status.notInstalled')
+        } else if (s.online) {
+          text = s.version !== t('up.unknown') ? t('settings.status.installedVer', { v: s.version }) : t('settings.status.installed')
+        } else {
+          text = t('settings.status.stopped')
+        }
+        const tone = !c
+          ? t('compat.tone.unknown')
+          : c.issue === null
+            ? t(c.level === 'unknown' ? 'compat.tone.unknown' : 'compat.tone.ok')
+            : t(`compat.tone.${c.issue}`)
+        // 此处若设置页已被重新 display，statusSetting 已从 DOM 移除；仍允许旧 Promise 无害写入旧节点。
+        statusSetting.descEl.empty()
+        renderStatus(`${text} · ${tone}`)
+        if (target !== '') {
+          const lines = target.split('\n')
+          const targetEl = statusSetting.descEl.createDiv({ cls: 'dsh-status-target' })
+          targetEl.createSpan({ text: t('settings.status.targetLabel', { summary: lines[0] ?? '' }) })
+          if ((lines[1] ?? '') !== '') targetEl.createDiv({ text: lines[1] })
+        }
+      })
+    }
+    this.refreshStatusBar = refreshStatus
+    refreshStatus()
 
     // ---- 插件信息（DSH 状态下一栏）----
     const pluginVersionSetting = new Setting(overviewEl)
@@ -460,9 +466,14 @@ export class DshSettingTab extends PluginSettingTab {
       .setName(t('settings.install.title'))
       .setDesc(t('settings.install.desc'))
       .setClass('dsh-config-row')
+      .setDisabled(this.plugin.settings.connectionMode === 'external')
       .addButton((b) =>
         b.setButtonText(t('settings.install.btn')).onClick(async () => {
           b.setDisabled(true)
+          if (!(await this.plugin.confirmGlobalInstall())) {
+            b.setDisabled(false)
+            return
+          }
           // 安装进度弹窗：步骤打勾（依赖已具备预标 ✓）+ 实时进度条
           const modal = new InstallProgressModal(this.app)
           modal.open()
@@ -489,6 +500,7 @@ export class DshSettingTab extends PluginSettingTab {
     new Setting(basicCard)
       .setName(t('settings.detect.title'))
       .setDesc(t('settings.detect.desc'))
+      .setDisabled(this.plugin.settings.connectionMode === 'external')
             .addButton((b) =>
         b.setButtonText(t('settings.detect.btn')).onClick(async () => {
           b.setDisabled(true)
@@ -561,6 +573,7 @@ export class DshSettingTab extends PluginSettingTab {
     new Setting(quickControlCard)
       .setName(t('settings.bridge.restart.title'))
       .setDesc(t('settings.bridge.restart.desc'))
+      .setDisabled(this.plugin.settings.connectionMode === 'external')
             .addButton((b) =>
         b.setButtonText(t('settings.bridge.restart.btn')).onClick(async () => {
           b.setDisabled(true)
@@ -577,6 +590,7 @@ export class DshSettingTab extends PluginSettingTab {
       .setName(t('settings.killDsh.title'))
       .setDesc(t('settings.killDsh.desc'))
       .setClass('dsh-bridge-status-row')
+      .setDisabled(this.plugin.settings.connectionMode === 'external')
       .addButton((b) =>
         markDestructive(b)
           .setButtonText(t('settings.killDsh.btn'))
@@ -604,6 +618,7 @@ export class DshSettingTab extends PluginSettingTab {
       .setName(t('settings.backup.title'))
       .setDesc(t('settings.backup.desc'))
       .setClass('dsh-bridge-status-row')
+      .setDisabled(this.plugin.settings.connectionMode === 'external')
       .addButton((b) =>
         b.setButtonText(t('settings.backup.btn')).setCta().onClick(() => {
           this.plugin.openBackupOnlyModal()
@@ -614,6 +629,7 @@ export class DshSettingTab extends PluginSettingTab {
       .setName(t('settings.repair.title'))
       .setDesc(t('settings.repair.desc'))
       .setClass('dsh-bridge-status-row')
+      .setDisabled(this.plugin.settings.connectionMode === 'external')
       .addButton((b) =>
         b.setButtonText(t('settings.repair.btn')).onClick(() => {
           this.plugin.openRepairFromBackupModal()
@@ -625,6 +641,7 @@ export class DshSettingTab extends PluginSettingTab {
       .setName(t('settings.cleanup.title'))
       .setDesc(t('settings.cleanup.desc'))
       .setClass('dsh-bridge-status-row')
+      .setDisabled(this.plugin.settings.connectionMode === 'external')
     // 破坏性操作提示单独成段、标红（不混在普通说明里）
     cleanupSetting.descEl.createDiv({ cls: 'dsh-settings-danger-note', text: t('settings.cleanup.warning') })
     cleanupSetting.addButton((b) =>
@@ -701,12 +718,6 @@ export class DshSettingTab extends PluginSettingTab {
           this.plugin.requestBridgeLinkRepair()
         }),
       )
-    const modeLabel = (mode: string): string =>
-      mode === 'package'
-        ? t('settings.bridge.mode.package')
-        : mode === 'path'
-          ? t('settings.bridge.mode.path')
-          : t('settings.bridge.mode.none')
     const refreshBridgeStatus = (): void => {
       const s = this.plugin.getBridgeStatus()
       const base = !s.enabled
@@ -718,13 +729,7 @@ export class DshSettingTab extends PluginSettingTab {
           : t('settings.bridge.status.notInstalled')
       // 多行状态描述（\n 换行 + 编号功能列表）
       bridgeStatus.descEl.addClass('dsh-bridge-status')
-      const lines = [
-        base,
-        t('settings.bridge.status.modeLine', {
-          requested: modeLabel(s.requestedMode),
-          actual: modeLabel(s.actualMode),
-        }),
-      ]
+      const lines = [base]
       if (s.healthText !== '') lines.push(s.healthText)
       bridgeStatus.descEl.textContent = lines.join('\n')
       repairLinkSetting.settingEl.style.display = s.needsRepair && s.requestedMode === 'package' ? '' : 'none'
@@ -1026,19 +1031,13 @@ export class DshSettingTab extends PluginSettingTab {
       .setDesc(t('settings.connection.desc', { port: String(this.plugin.settings.port) }))
       .addDropdown((d) =>
         d
-          .addOption('managed', t('settings.connection.managed', { port: String(this.plugin.settings.port) }))
+          .addOption('managed', t('settings.connection.managed'))
           .addOption('external', t('settings.connection.external'))
           .setValue(connectionMode)
           .onChange((v) => {
-            void this.plugin.applyConnectionModeChange(v === 'external' ? 'external' : 'managed')
+            this.plugin.requestConnectionModeChange(v === 'external' ? 'external' : 'managed')
           }),
       )
-    const connectionSummary = new Setting(serviceConnectionCard)
-      .setName(t('settings.connection.current.title'))
-      .setDesc(t('settings.connection.current.reading'))
-      .setClass('dsh-bridge-status-row')
-    this.connectionSummarySetting = connectionSummary
-    this.refreshConnectionSummary()
     if (connectionMode === 'external') {
       new Setting(serviceConnectionCard)
         .setName(t('settings.externalUrl.title'))
@@ -1097,6 +1096,7 @@ export class DshSettingTab extends PluginSettingTab {
     const readyTimeoutSetting = new Setting(serviceStartupCard)
       .setName(t('settings.readyTimeout.title'))
       .setDesc(t('settings.readyTimeout.desc', { s: String(this.plugin.settings.readyTimeoutSec) }))
+      .setDisabled(this.plugin.settings.connectionMode === 'external')
       .addSlider((s) =>
         s
           .setLimits(60, 600, 30)
@@ -1115,6 +1115,7 @@ export class DshSettingTab extends PluginSettingTab {
     new Setting(serviceOverridesCard)
       .setName(t('settings.command.title'))
       .setDesc(startupCommandHint())
+      .setDisabled(this.plugin.settings.connectionMode === 'external')
       .addText((tEl) =>
         tEl.setValue(this.plugin.settings.startupCommand).onChange((v) => {
           const cmd = v.trim()
@@ -1138,6 +1139,7 @@ export class DshSettingTab extends PluginSettingTab {
     new Setting(serviceOverridesCard)
       .setName(t('settings.cwd.title'))
       .setDesc(t('settings.cwd.desc'))
+      .setDisabled(this.plugin.settings.connectionMode === 'external')
       .addText((tEl) =>
         tEl.setValue(this.plugin.settings.startupCwd).onChange((v) => {
           this.plugin.settings.startupCwd = v.trim()
@@ -1219,6 +1221,7 @@ export class DshSettingTab extends PluginSettingTab {
     new Setting(updateCard)
       .setName(t('settings.updateChannel.title'))
       .setDesc(t('settings.updateChannel.desc'))
+      .setDisabled(this.plugin.settings.connectionMode === 'external')
       .addDropdown((d) => {
         d.addOption('stable', t('settings.updateChannel.stable'))
         d.addOption('preview', t('settings.updateChannel.preview'))
@@ -1232,6 +1235,7 @@ export class DshSettingTab extends PluginSettingTab {
     new Setting(updateCard)
       .setName(t('settings.autoCheck.title'))
       .setDesc(t('settings.autoCheck.desc'))
+      .setDisabled(this.plugin.settings.connectionMode === 'external')
       .addToggle((tEl) =>
         tEl.setValue(this.plugin.settings.autoCheckUpdates).onChange(async (v) => {
           this.plugin.settings.autoCheckUpdates = v
@@ -1242,6 +1246,7 @@ export class DshSettingTab extends PluginSettingTab {
     new Setting(updateCard)
       .setName(t('settings.autoCheckInterval.title'))
       .setDesc(t('settings.autoCheckInterval.desc', { h: String(this.plugin.settings.autoCheckIntervalHours) }))
+      .setDisabled(this.plugin.settings.connectionMode === 'external')
       .addSlider((s) => {
         // 气泡走 ui-compat：1.13 起原成员是空实现（值恒显在滑杆旁），旧版仍需要它
         showSliderValueBubble(s.setLimits(1, 168, 1).setValue(this.plugin.settings.autoCheckIntervalHours))
@@ -1254,6 +1259,7 @@ export class DshSettingTab extends PluginSettingTab {
     new Setting(updateCard)
       .setName(t('settings.updateMirror.title'))
       .setDesc(t('settings.updateMirror.desc'))
+      .setDisabled(this.plugin.settings.connectionMode === 'external')
       .addText((tEl) =>
         tEl.setValue(this.plugin.settings.updateMirrorUrl).onChange((v) => {
           this.plugin.settings.updateMirrorUrl = v.trim()
@@ -1264,6 +1270,7 @@ export class DshSettingTab extends PluginSettingTab {
     new Setting(updateCard)
       .setName(t('settings.installUrl.title'))
       .setDesc(t('settings.installUrl.desc'))
+      .setDisabled(this.plugin.settings.connectionMode === 'external')
       .addText((tEl) =>
         tEl.setValue(this.plugin.settings.installUrl).onChange((v) => {
           this.plugin.settings.installUrl = v.trim() || DEFAULT_DSH_REPO_URL

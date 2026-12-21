@@ -11,6 +11,43 @@ export interface ChangelogEntry {
 
 export const PLUGIN_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.4.1',
+    items: [
+      [
+        '**修复外部/多实例下的快捷维护风险**：外部模式不再允许备份、修复与兼容回退等会结束实例的操作；托管模式的备份/修复只暂停当前端口的受管实例，不再结束本机全部 DSH',
+        '**Fixed quick-maintenance risks with external and multiple instances**: external mode no longer allows backup, repair or compatibility fallback that could stop an instance; in managed mode backup/repair briefly stop only the managed instance on the current port, not every DSH on the machine',
+      ],
+      [
+        '**桥接运行时状态按会话隔离**：同一 DSH_HOME/Profile 下不同会话的当前笔记与连接心跳不再互相覆盖，并校验 Vault 根与文件路径；旧版全局状态仍兼容',
+        '**Bridge runtime state is now session-scoped**: active-note and heartbeat state from different sessions sharing one DSH_HOME/profile no longer overwrite each other, and the Vault root and file path are validated; legacy global state remains compatible',
+      ],
+      [
+        '**当前操作对象更明确**：DSH 状态栏与连接卡显示当前实例的模式、端点、PID、DSH_HOME 与 Profile；选区/桥接优先路由到最近激活的 DSH 面板',
+        '**Clearer current target**: the DSH status bar and connection card show the current instance’s mode, endpoint, PID, DSH_HOME and profile; selection/bridge routing prefers the most recently active DSH panel',
+      ],
+      [
+        '**统一「外部 DSH」称法与切换行为**：从托管切换到外部 DSH 前先确认并停止当前受管实例；未发现外部 DSH 时明确提示，不会自动另拉端口',
+        '**Unified “external DSH” wording and switching**: switching from Managed to External DSH now confirms and stops the current managed instance; when none is found it says so and never starts another port',
+      ],
+      [
+        '**外部 DSH 体验收口**：离线面板与顶部状态改用外部 DSH 文案；外部模式下仅托管可用的设置/按钮置灰并说明；一键配置前先确认会结束本机全部 DSH 实例；共用实例切换前提醒其它窗口也会离线',
+        '**External DSH experience tightened**: the offline panel and top status use external DSH wording; managed-only settings/buttons are disabled and explained in external mode; one-click setup now confirms that it stops every local DSH instance; switching a shared instance warns that other windows go offline too',
+      ],
+      [
+        '**桥接状态再按本机实例 PID 隔离**：同一 DSH_HOME/Profile 的两个本机实例即使共用 sessionId，也各自读写自己的当前笔记与心跳；通配回退同样按 PID 隔离，旧状态路径仍可回退',
+        '**Bridge state is also isolated by local instance PID**: two local instances sharing a DSH_HOME/profile and even the same sessionId keep their own active-note and heartbeat state; wildcard fallback is PID-scoped too, and legacy state paths still work as fallback',
+      ],
+      [
+        '**切换外部 DSH 时先扫描并可选**：弹窗用下拉框列出检测到的外部 DSH（端口/PID）；没有候选时明确显示未发现；托管选项改为“使用设置的服务端口”，删除设置中重复的当前连接摘要',
+        '**Scan and choose when switching to external DSH**: the dialog lists detected external DSH by port/PID in a dropdown; when none is found it says so; the managed option now says “using the configured port”, and the duplicate current-connection summary is removed',
+      ],
+      [
+        '**设置说明精简**：桥接、备份、修复等说明改为功能摘要，选项说明分行显示；桥接状态去掉内部的“请求/实际模式”行，只保留用户可理解的状态与错误提示',
+        '**Settings copy simplified**: bridge, backup and repair descriptions now summarize the function, with separate lines for options; the internal requested/actual mode line is removed from bridge status in favour of readable states and errors',
+      ],
+    ],
+  },
+  {
     version: '3.4.0',
     items: [
       [

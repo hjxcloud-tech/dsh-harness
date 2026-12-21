@@ -4,7 +4,7 @@ import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { prewarmLoginShellPath } from './exec-env'
-import { applyNoOpenAdaptive, DshServiceManager, detectStartupCommand, ensureProfile, killDshProcesses, killPortOwner, listDshProcesses, portOwnerPids, probeBridgeInjected, probeNoOpenSupportAsync, probePanelNeedsAuth, repoStartupTail, type DshProcessInfo, type DshServiceState } from './service-manager'
+import { applyNoOpenAdaptive, DshServiceManager, detectStartupCommand, ensureProfile, killDshProcesses, killPortOwner, listDshProcesses, managedPidsForPort, portOwnerPids, probeBridgeInjected, probeNoOpenSupportAsync, probePanelNeedsAuth, repoStartupTail, type DshProcessInfo, type DshServiceState } from './service-manager'
 import { adaptedRangeLabel, compatIssue, DSH_ADAPTED_MAX_TESTED, fallbackTargetFor, judgeDshCompat, repairCapabilityLimited, type BridgeHealth, type CompatSnapshot, type DshCompatLevel } from './compat'
 import { runSeamScan, seamLineFor, seamScanApplicable, COMPAT_BASELINE_VERSION, type SeamScanResult } from './compat-diff'
 import { CompatNoticeModal } from './compat-modal'
@@ -50,7 +50,7 @@ import { applyEndpointFlags, classifyConnectFailure, DEFAULT_SERVICE_HOST, endpo
 import { refreshSettingTab } from './ui-compat'
 import { detectLanIPv4, generateCerts, trustRootCertificate, type GeneratedCerts, type TrustInstallResult } from './cert-gen'
 import { discoverDshListenerPorts, parseExternalLaunchUrl } from './external-dsh'
-import { ExternalDshPickerModal } from './external-dsh-picker-modal'
+import { ExternalDshPickerModal, ExternalSwitchModal } from './external-dsh-picker-modal'
 import { pickVaultIsolationPort, seedVaultIsolationHome, vaultIsolationHome } from './vault-isolation'
 
 /**
@@ -93,6 +93,7 @@ export type InstallAttemptResult =
 
 /** Obsidian 风格确认对话框。 */
 class ConfirmModal extends Modal {
+  private confirmed = false
   constructor(
     app: App,
     private readonly opts: {
@@ -104,6 +105,8 @@ class ConfirmModal extends Modal {
       viewLink?: { text: string; url: string }
       /** 可选红字警告段（如「DSH ≥0.1.2 浏览器认证未适配，建议不要更新」）。 */
       danger?: string
+      /** 用户取消/关闭弹窗（未确认）时回调。 */
+      onCancel?: () => void
     },
   ) {
     super(app)
@@ -125,12 +128,14 @@ class ConfirmModal extends Modal {
       )
     }
     s.addButton((b) => b.setButtonText(this.opts.confirmText).setCta().onClick(async () => {
+      this.confirmed = true
       this.close()
       await this.opts.onConfirm()
     }))
   }
 
   onClose(): void {
+    if (!this.confirmed) this.opts.onCancel?.()
     this.contentEl.empty()
   }
 }
@@ -301,7 +306,13 @@ export default class DshHarnessPlugin extends Plugin {
   private activeFileSyncTimer: number | null = null
   /** v3.3.0：Obsidian 面板当前显示的 DSH 会话 id（客户端半上报）；空串=未连接。 */
   private bridgeSessionId = ''
+  /** v3.4.1：最近用于写入 bridge-live/active-file 的会话 id（清理 scoped 状态时仍可用）。 */
+  private bridgeStateSessionId = ''
+  /** v3.4.1：当前本机 DSH 监听进程 PID；用于会话级状态再按实例隔离。0=未知。 */
+  private bridgeStateInstancePid = 0
   private bridgeSessionFrame: HTMLIFrameElement | null = null
+  /** v3.4.1：最近一次激活的 DSH 面板 iframe（多面板时只把它当作「当前面板」）。 */
+  private activeDshFrame: HTMLIFrameElement | null = null
   /** v3.3.0：bridge-live.json 心跳定时器（仅在连接会话有效期间运行）。 */
   private bridgeLiveTimer: number | null = null
   /** v3.3.0：客户端半未上报 sessionId 时的兼容模式回退定时器（旧版 path/dom 或客户端半不可用）。 */
@@ -375,6 +386,7 @@ export default class DshHarnessPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on('active-leaf-change', () => {
       this.scheduleActiveFileSync()
       this.scheduleVaultStateSync()
+      this.rememberActiveDshFrame()
     }))
     this.registerEvent(this.app.workspace.on('file-open', () => {
       this.scheduleActiveFileSync()
@@ -451,8 +463,14 @@ export default class DshHarnessPlugin extends Plugin {
         const sid = typeof data.sessionId === 'string' ? data.sessionId.trim() : ''
         if (sid !== '' && (sid !== this.bridgeSessionId || frame !== this.bridgeSessionFrame)) {
           this.clearBridgeSessionFallback()
+          if (this.bridgeStateSessionId !== '' && this.bridgeStateSessionId !== sid) {
+            // v3.4.1：切换会话前先清掉旧会话的 scoped 心跳与当前笔记，避免残留状态串到新会话。
+            this.stopBridgeLiveHeartbeat(true)
+            this.clearActiveFileContext()
+          }
           this.bridgeSessionId = sid
           this.bridgeSessionFrame = frame
+          this.bridgeStateSessionId = sid
           this.startBridgeLiveHeartbeat()
           this.scheduleActiveFileSync(0)
         }
@@ -987,21 +1005,87 @@ export default class DshHarnessPlugin extends Plugin {
     this.buildService()
   }
 
-  /** v3.4.0：当前是否为「连接已有 DSH」的外部实例模式（只连不管）。 */
+  /** v3.4.0：当前是否为「外部 DSH」模式（只连不管）。 */
   isExternalConnection(): boolean {
     return this.settings.connectionMode === 'external'
   }
 
-  /** v3.4.0：切换托管/外部连接；重建服务并刷新面板与设置页。 */
-  async applyConnectionModeChange(mode: ConnectionMode): Promise<void> {
+  /** v3.4.1：连接方式切换入口；托管 → 外部 DSH 先扫描，并用下拉框选择外部实例（或确认未发现）。 */
+  requestConnectionModeChange(mode: ConnectionMode): void {
     if (mode === this.settings.connectionMode) return
+    if (mode === 'managed') {
+      void this.applyConnectionModeChange(mode)
+      return
+    }
+    // 下拉先回到当前值；确认后才落盘。取消（关闭弹窗）时设置页保持托管状态。
+    refreshSettingTab(this.settingsTab)
+    void this.openExternalSwitchDialog()
+  }
+
+  /** 扫描本机 DSH：排除本插件托管的端口，剩余外部 DSH 作为下拉选项；一个都没有时也明确告知。 */
+  private async openExternalSwitchDialog(): Promise<void> {
+    let found: number[] = []
+    try {
+      found = await this.scanLocalDshPorts()
+    } catch {
+      found = []
+    }
+    const candidates: { port: number; pids: number[]; current: boolean }[] = []
+    let currentManagedPort: number | null = null
+    for (const port of found) {
+      let owners: number[] = []
+      try {
+        owners = portOwnerPids(port)
+      } catch {
+        owners = []
+      }
+      let managed: Set<number>
+      try {
+        managed = new Set(managedPidsForPort(port))
+      } catch {
+        managed = new Set()
+      }
+      if (owners.some((pid) => managed.has(pid))) {
+        if (port === this.settings.port) currentManagedPort = port
+        continue
+      }
+      candidates.push({ port, pids: owners, current: port === this.settings.port })
+    }
+    new ExternalSwitchModal(this.app, { candidates, currentManagedPort }, (port) => {
+      void this.applyConnectionModeChange('external', port)
+    }).open()
+  }
+
+  /** v3.4.0：切换托管/外部连接；v3.4.1 切到外部 DSH 前先停止当前端口上的受管实例。 */
+  async applyConnectionModeChange(mode: ConnectionMode, targetPort: number | null = null): Promise<void> {
+    if (mode === this.settings.connectionMode) return
+    if (mode === 'external') {
+      // 不把刚由本插件拉起的托管实例继续挂在 3080 上充当“外部 DSH”。
+      // restartManaged 只结束本插件登记的当前端口受管进程；端口本就属于外部 DSH 时不会误杀。
+      try {
+        await this.service.restartManaged()
+      } catch (err) {
+        new Notice(t('notice.connectionSwitchFailed', { err: err instanceof Error ? err.message : String(err) }), 12000)
+        refreshSettingTab(this.settingsTab)
+        return
+      }
+    }
+    if (mode === 'external' && targetPort !== null) {
+      this.settings.serviceHost = '127.0.0.1'
+      this.settings.serviceScheme = 'http'
+      this.settings.port = targetPort
+      const parsed = parseExternalLaunchUrl(this.settings.externalLaunchUrl)
+      if (
+        this.settings.externalLaunchUrl.trim() !== '' &&
+        (parsed === null || parsed.scheme !== 'http' || parsed.port !== targetPort || parsed.host.toLowerCase() !== '127.0.0.1')
+      ) {
+        this.settings.externalLaunchUrl = ''
+      }
+    }
     this.settings.connectionMode = mode
     this.dshSuspended = false
     await this.saveSettings()
     this.resetAuthState()
-    // 切到外部模式时不要 dispose 掉正在运行的受管 DSH（默认 detached=false 的会因此被结束）：
-    // 它正是用户要连接的已有实例。先把它转成常驻语义，reconfigure 后继续作为外部实例在线。
-    if (mode === 'external') this.service?.updateRuntimeOptions({ detached: true })
     this.reconfigureService()
     await this.refreshView()
     refreshSettingTab(this.settingsTab)
@@ -1105,8 +1189,8 @@ export default class DshHarnessPlugin extends Plugin {
   }
 
   /**
-   * v3.4.0：设置页「当前连接」摘要——展示模式（托管/每库独立/外部）、端点、在线状态与
-   * （回环端点在线时）端口占用 PID，以及 DSH_HOME 与 Profile。
+   * v3.4.0：DSH 状态栏「当前操作对象」数据——展示模式（托管/每库独立/外部）、端点、
+   * 在线状态与（回环端点在线时）端口占用 PID，以及 DSH_HOME 与 Profile。
    */
   async describeCurrentConnection(): Promise<string> {
     const external = this.isExternalConnection()
@@ -1133,7 +1217,7 @@ export default class DshHarnessPlugin extends Plugin {
           : 'settings.connection.summary.managed',
     )
     const status = !online
-      ? t('settings.connection.summary.offline')
+      ? t(external ? 'settings.connection.summary.externalOffline' : 'settings.connection.summary.offline')
       : pids.length > 0
         ? t('settings.connection.summary.pid', { pids: pids.join(', ') })
         : t('settings.connection.summary.online')
@@ -1250,6 +1334,7 @@ export default class DshHarnessPlugin extends Plugin {
     // 主动下发快捷键透传配置（不依赖 bridge-ready 时序；若桥接尚未就绪，其 keydown 请求会再触发下发）
     const frame = this.currentFrame()
     if (frame) {
+      this.activeDshFrame = frame
       this.postToFrame(frame, { type: 'dsh-kbd-cfg', keys: this.passthroughKeys() })
     }
     // 打开面板后同步自动发送监听注册（面板已开才符合注册条件）
@@ -1370,6 +1455,10 @@ export default class DshHarnessPlugin extends Plugin {
       new Notice(t('settings.backupRepair.btnBusy'), 6000)
       return
     }
+    if (this.isExternalConnection()) {
+      new Notice(t('notice.externalNoManage'), 10000)
+      return
+    }
     const home = this.dshHomeDir()
     new BackupOnlyConfirmModal(this.app, {
       home,
@@ -1383,6 +1472,10 @@ export default class DshHarnessPlugin extends Plugin {
   openRepairFromBackupModal(): void {
     if (this.backupRepairRunning) {
       new Notice(t('settings.backupRepair.btnBusy'), 6000)
+      return
+    }
+    if (this.isExternalConnection()) {
+      new Notice(t('notice.externalNoManage'), 10000)
       return
     }
     const home = this.dshHomeDir()
@@ -1412,9 +1505,14 @@ export default class DshHarnessPlugin extends Plugin {
     }
   }
 
-  /** 备份/修复前的停服（快照一致）：结束本机 DSH 进程并重建 ServiceManager。 */
+  /**
+   * 备份/修复前的停服（快照一致）：只结束**当前端口的受管实例**并重建 ServiceManager。
+   * v3.4.1：不再 killAllDshProcesses——多实例时不得波及其它 Vault/外部 DSH。
+   */
   private async stopDshForMaintenance(): Promise<void> {
-    await this.killAllDshProcesses()
+    if (this.isExternalConnection()) throw new Error(t('notice.externalNoManage'))
+    const outcome = await this.service.restartManaged()
+    if (outcome === 'external') throw new Error(t('maintenance.notManaged'))
     this.service?.dispose()
     this.buildService()
     this.resetAuthState()
@@ -1472,6 +1570,10 @@ export default class DshHarnessPlugin extends Plugin {
    */
   async runBackupOnly(): Promise<void> {
     if (this.backupRepairRunning) return
+    if (this.isExternalConnection()) {
+      new Notice(t('notice.externalNoManage'), 10000)
+      return
+    }
     this.backupRepairRunning = true
     const home = this.dshHomeDir()
     const progress = new TaskProgressModal(this.app, {
@@ -1512,6 +1614,10 @@ export default class DshHarnessPlugin extends Plugin {
    */
   async runRepairFromBackup(restoreFromBackupDir: string): Promise<void> {
     if (this.backupRepairRunning) return
+    if (this.isExternalConnection()) {
+      new Notice(t('notice.externalNoManage'), 10000)
+      return
+    }
     this.backupRepairRunning = true
     const home = this.dshHomeDir()
     const profile = this.settings.profile
@@ -1821,11 +1927,16 @@ export default class DshHarnessPlugin extends Plugin {
         allowWrite: this.settings.activeNoteAllowWrite,
         autoAssoc: this.settings.activeFileContext,
       })
-      const written = writeActiveFileState(this.dshHomeDir(), this.settings.profile, state)
+      const home = this.dshHomeDir()
+      const profile = this.settings.profile
+      const scopeId = this.bridgeSessionId !== '' ? this.bridgeSessionId : undefined
+      const written = writeActiveFileState(home, profile, state, scopeId, this.bridgeStateInstancePid || undefined)
       if (!written.ok) {
         diagLog(this.diagDirs(), `active-file 写入失败：${written.error ?? 'unknown'}`)
         return
       }
+      // 兼容旧版桥接宿主：仍写 legacy 全局文件；新版宿主优先读会话级 scoped 文件。
+      writeActiveFileState(home, profile, state)
       this.activeNotePath = abs
     } catch {
       this.clearActiveFileContext()
@@ -1835,15 +1946,39 @@ export default class DshHarnessPlugin extends Plugin {
   /** 清空当前笔记关联（关面板/关桥接/卸载时调用）。 */
   clearActiveFileContext(): void {
     this.activeNotePath = ''
-    clearActiveFileState(this.dshHomeDir(), this.settings.profile)
+    const home = this.dshHomeDir()
+    const profile = this.settings.profile
+    clearActiveFileState(home, profile)
+    const sid = this.bridgeStateSessionId || this.bridgeSessionId
+    if (sid !== '') {
+      clearActiveFileState(home, profile, sid, this.bridgeStateInstancePid || undefined)
+      if (this.bridgeStateInstancePid > 0) clearActiveFileState(home, profile, sid)
+    }
+  }
+
+  /** v3.4.1：当前端口的 DSH 监听进程 PID（仅回环地址可读）；用于状态文件二级隔离。 */
+  private resolveBridgeInstancePid(): number {
+    if (!isLoopbackHost(this.settings.serviceHost)) return 0
+    try {
+      return portOwnerPids(this.settings.port)[0] ?? 0
+    } catch {
+      return 0
+    }
   }
 
   /** v3.3.0：写入一次连接心跳（当前面板会话 + Vault 根）。 */
   private writeBridgeLiveNow(): void {
     if (!this.settings.bridgeEnabled || this.bridgeSessionId === '' || this.currentFrame() === null || this.currentFrame() !== this.bridgeSessionFrame) return
     const state = makeBridgeLiveState({ sessionId: this.bridgeSessionId, vaultRoot: this.vaultRoot() })
-    const written = writeBridgeLiveState(this.dshHomeDir(), this.settings.profile, state)
-    if (!written.ok) diagLog(this.diagDirs(), `bridge-live 写入失败：${written.error ?? 'unknown'}`)
+    const home = this.dshHomeDir()
+    const profile = this.settings.profile
+    const written = writeBridgeLiveState(home, profile, state, this.bridgeSessionId, this.bridgeStateInstancePid || undefined)
+    if (!written.ok) {
+      diagLog(this.diagDirs(), `bridge-live 写入失败：${written.error ?? 'unknown'}`)
+      return
+    }
+    // 兼容旧版桥接宿主（尚未重启加载新桥接时仍读 legacy 全局文件）。
+    writeBridgeLiveState(home, profile, state)
   }
 
   private clearBridgeSessionFallback(): void {
@@ -1883,6 +2018,8 @@ export default class DshHarnessPlugin extends Plugin {
       this.stopBridgeLiveHeartbeat(true)
       return
     }
+    this.bridgeStateSessionId = this.bridgeSessionId
+    this.bridgeStateInstancePid = this.resolveBridgeInstancePid()
     this.writeBridgeLiveNow()
     this.bridgeLiveTimer = window.setInterval(() => {
       if (!this.settings.bridgeEnabled || this.bridgeSessionId === '' || this.currentFrame() === null || this.currentFrame() !== this.bridgeSessionFrame) {
@@ -1900,7 +2037,16 @@ export default class DshHarnessPlugin extends Plugin {
       window.clearInterval(this.bridgeLiveTimer)
       this.bridgeLiveTimer = null
     }
-    if (clear) clearBridgeLiveState(this.dshHomeDir(), this.settings.profile)
+    if (clear) {
+      const home = this.dshHomeDir()
+      const profile = this.settings.profile
+      clearBridgeLiveState(home, profile)
+      const sid = this.bridgeStateSessionId
+      if (sid !== '') {
+        clearBridgeLiveState(home, profile, sid, this.bridgeStateInstancePid || undefined)
+        if (this.bridgeStateInstancePid > 0) clearBridgeLiveState(home, profile, sid)
+      }
+    }
   }
 
   /** 当前关联的笔记绝对路径（面板提示/调试用）；未关联返回空串。 */
@@ -2267,18 +2413,35 @@ export default class DshHarnessPlugin extends Plugin {
     return diagDirCandidates(base, this.app.vault.configDir, this.manifest.id, this.manifest.dir)
   }
 
-  /** 当前 DSH 面板的 iframe（若面板打开且已渲染）。 */
+  /** v3.4.1：记录最近激活的 DSH 面板；切回 Markdown 编辑时仍沿用上一次激活的 DSH 面板。 */
+  private rememberActiveDshFrame(): void {
+    try {
+      const view = this.app.workspace.getActiveViewOfType(DshView)
+      const frame = view?.getFrame() ?? null
+      if (frame) this.activeDshFrame = frame
+    } catch {
+      // 旧 Obsidian / 测试替身没有 getActiveViewOfType 时退回 first-leaf 行为
+    }
+  }
+
+  /** 当前 DSH 面板的 iframe：最近激活且仍存在的面板优先，其次当前激活面板，最后第一个。 */
   private currentFrame(): HTMLIFrameElement | null {
+    const frames: HTMLIFrameElement[] = []
     for (const leaf of this.app.workspace.getLeavesOfType(DSH_VIEW_TYPE)) {
       const view = leaf.view
       if (view instanceof DshView) {
         const frame = view.getFrame()
-        if (frame) {
-          return frame
-        }
+        if (frame) frames.push(frame)
       }
     }
-    return null
+    if (this.activeDshFrame !== null && frames.includes(this.activeDshFrame)) return this.activeDshFrame
+    try {
+      const active = this.app.workspace.getActiveViewOfType(DshView)?.getFrame() ?? null
+      if (active !== null && frames.includes(active)) return active
+    } catch {
+      // 无 getActiveViewOfType 时退回第一个面板
+    }
+    return frames[0] ?? null
   }
 
   /** 向面板 iframe 发送消息（限定 targetOrigin 为本机 DSH 端口）。 */
@@ -3116,6 +3279,10 @@ export default class DshHarnessPlugin extends Plugin {
    * （真正的回退）；目标恰等于当前版本时不做无意义重装，只提示重载/重启。
    */
   async fallbackToAdaptedDsh(): Promise<void> {
+    if (this.isExternalConnection()) {
+      new Notice(t('notice.externalNoManage'), 10000)
+      return
+    }
     const range = adaptedRangeLabel()
     const current = (await this.getDshVersion()).trim()
     const target = fallbackTargetFor(current)
@@ -3292,6 +3459,33 @@ export default class DshHarnessPlugin extends Plugin {
    * @param cliSpec 显式钉住全局 CLI 安装目标（如回退/指定版本）；缺省按实测适配上界（`DSH_ADAPTED_MAX_TESTED`）安装
    * @param opts.forceCli 重装时强制对齐目标版本（即使全局残留别的版本）
    */
+  /**
+   * v3.4.1：一键配置会触发全局安装/补装流程，先明确告知会结束本机全部 DSH 实例并要求确认。
+   * 更新与清理重装已有各自的确认弹窗，此入口只补一键配置的缺口。
+   */
+  async confirmGlobalInstall(): Promise<boolean> {
+    if (this.isExternalConnection()) {
+      new Notice(t('notice.externalNoManage'), 10000)
+      return false
+    }
+    return await new Promise<boolean>((resolve) => {
+      let settled = false
+      const done = (value: boolean): void => {
+        if (settled) return
+        settled = true
+        resolve(value)
+      }
+      new ConfirmModal(this.app, {
+        title: t('modal.globalInstall.title'),
+        body: t('modal.globalInstall.body'),
+        danger: t('modal.globalInstall.danger'),
+        confirmText: t('modal.globalInstall.confirm'),
+        onConfirm: () => done(true),
+        onCancel: () => done(false),
+      }).open()
+    })
+  }
+
   async installAndConfigure(
     dir: string,
     onStep?: (step: string, percent?: number) => void,
@@ -3689,6 +3883,9 @@ export default class DshHarnessPlugin extends Plugin {
    * @param target 检查阶段定出的目标版本号；缺省退回 `latest` 标签（宁装错版本不如装两个版本）。
    */
   private async updateGlobalCli(target?: string): Promise<{ ok: boolean; message: string }> {
+    if (this.isExternalConnection()) {
+      return { ok: false, message: t('notice.externalNoManage') }
+    }
     const modal = new UpdatingModal(this.app)
     modal.open()
     try {

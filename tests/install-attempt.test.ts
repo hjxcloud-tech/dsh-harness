@@ -158,3 +158,58 @@ describe('v3.4.0 外部 DSH 模式守卫', () => {
     expect(p.installAndConfigure).not.toHaveBeenCalled()
   })
 })
+
+describe('v3.4.1 当前实例作用域', () => {
+  it('维护停服只调用当前实例 restartManaged，不再 killAll；端口被外部占用时拒绝', async () => {
+    const p = makePlugin({ connectionMode: 'managed' })
+    p.killAllDshProcesses = vi.fn()
+    p.service = { restartManaged: vi.fn(async () => 'external') }
+    await expect(p.stopDshForMaintenance()).rejects.toThrow(t('maintenance.notManaged'))
+    expect(p.killAllDshProcesses).not.toHaveBeenCalled()
+
+    p.service = { restartManaged: vi.fn(async () => 'ok'), dispose: vi.fn() }
+    p.buildService = vi.fn()
+    p.resetAuthState = vi.fn()
+    await p.stopDshForMaintenance()
+    expect(p.service.restartManaged).toHaveBeenCalledTimes(1)
+    expect(p.service.dispose).toHaveBeenCalledTimes(1)
+    expect(p.buildService).toHaveBeenCalledTimes(1)
+    expect(p.killAllDshProcesses).not.toHaveBeenCalled()
+  })
+
+  it('外部模式维护直接拒绝，updateGlobalCli 也返回可读失败', async () => {
+    const p = makePlugin({ connectionMode: 'external' })
+    p.service = { restartManaged: vi.fn() }
+    await expect(p.stopDshForMaintenance()).rejects.toThrow(t('notice.externalNoManage'))
+    expect(p.service.restartManaged).not.toHaveBeenCalled()
+    await expect(p.updateGlobalCli('0.3.0')).resolves.toEqual({ ok: false, message: t('notice.externalNoManage') })
+  })
+
+  it('describeCurrentConnection 显示外部模式、实际端点、运行状态与 Profile', async () => {
+    const p = makePlugin({ connectionMode: 'external', serviceHost: '192.0.2.10', port: 3456 })
+    p.service = { probe: vi.fn(async () => true) }
+    const text = await p.describeCurrentConnection()
+    expect(text).toContain(t('settings.connection.summary.external'))
+    expect(text).toContain('192.0.2.10:3456')
+    expect(text).toContain(t('settings.connection.summary.online'))
+    expect(text).toContain('Profile web')
+  })
+
+  it('从托管切换到外部 DSH 前先停止当前受管实例；外部→托管不调用停服', async () => {
+    const p = makePlugin({ connectionMode: 'managed' })
+    p.service = { restartManaged: vi.fn(async () => 'ok') }
+    p.reconfigureService = vi.fn()
+    p.resetAuthState = vi.fn()
+    p.refreshView = vi.fn(async () => undefined)
+    p.saveSettings = vi.fn(async () => undefined)
+    await p.applyConnectionModeChange('external')
+    expect(p.service.restartManaged).toHaveBeenCalledTimes(1)
+    expect(p.settings.connectionMode).toBe('external')
+    expect(p.reconfigureService).toHaveBeenCalledTimes(1)
+
+    p.service = { restartManaged: vi.fn(async () => 'ok') }
+    await p.applyConnectionModeChange('managed')
+    expect(p.service.restartManaged).not.toHaveBeenCalled()
+    expect(p.settings.connectionMode).toBe('managed')
+  })
+})

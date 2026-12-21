@@ -998,7 +998,7 @@ export function bridgePluginSource(stateDir: string = ''): string {
     "// (agent.inbox.prepend('next-step', msg)) instead of appending a fresh persisted user/message on every",
     "// step, with a compaction-proof local ledger + session cap (see inject-ledger.json / inject-log.jsonl).",
     "import { createHash } from 'node:crypto'",
-    "import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'",
+    "import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'",
     "import { dirname, join } from 'node:path'",
     "import { fileURLToPath } from 'node:url'",
     "export const name = 'dsh-obsidian-bridge'",

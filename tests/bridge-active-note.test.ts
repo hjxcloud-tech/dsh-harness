@@ -7,6 +7,7 @@ import { bridgePluginSource } from '../src/bridge'
 import { bridgeStateDir } from '../src/bridge-state-dir'
 import {
   BRIDGE_LIVE_TTL_MS,
+  bridgeLiveStatePath,
   clearBridgeLiveState,
   makeBridgeLiveState,
   readBridgeLiveState,
@@ -362,6 +363,111 @@ describe('v3.3.0 bridge-live 心跳状态文件（%TEMP% 状态目录）', () =>
     } finally {
       rmSync(bridgeStateDir(home, 'web'), { recursive: true, force: true })
       rmSync(home, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('v3.4.1 按会话隔离桥接运行时状态', () => {
+  it('同 home/profile 下两个会话的 live/active 不互相覆盖，宿主按当前会话读取', async () => {
+    const t = await loadPlugin()
+    const vaultA = mkdtempSync(join(tmpdir(), 'dsh-vault-scope-a-'))
+    const vaultB = mkdtempSync(join(tmpdir(), 'dsh-vault-scope-b-'))
+    try {
+      const noteA = join(vaultA, 'A.md')
+      const noteB = join(vaultB, 'B.md')
+      writeFileSync(noteA, 'A', 'utf8')
+      writeFileSync(noteB, 'B', 'utf8')
+      const now = Date.now()
+      expect(writeBridgeLiveState(t.home, 'web', makeBridgeLiveState({ sessionId: 's1', vaultRoot: vaultA, now })).ok).toBe(true)
+      writeActiveFileState(t.home, 'web', makeActiveFileState({ path: noteA, relPath: 'A.md', vaultRoot: vaultA, name: 'A.md', text: 'A', allowWrite: true }))
+      const scopedLive = writeBridgeLiveState(t.home, 'web', makeBridgeLiveState({ sessionId: 's2', vaultRoot: vaultB, now }), 's2')
+      expect(scopedLive.ok).toBe(true)
+      expect(scopedLive.path).toContain('session-')
+      expect(scopedLive.path).not.toBe(bridgeLiveStatePath(t.home, 'web'))
+      const scopedActive = writeActiveFileState(t.home, 'web', makeActiveFileState({ path: noteB, relPath: 'B.md', vaultRoot: vaultB, name: 'B.md', text: 'B', allowWrite: true }), 's2')
+      expect(scopedActive.ok).toBe(true)
+      expect(scopedActive.path).not.toBe(activeFileStatePath(t.home, 'web'))
+
+      const ctx = t.contexts[0]!
+      expect(ctx.text({ session: { id: 's1' } })).toContain(noteA)
+      expect(ctx.text({ session: { id: 's2' } })).toContain(noteB)
+      expect(ctx.text({ session: { id: 's2' } })).not.toContain(noteA)
+
+      clearBridgeLiveState(t.home, 'web', 's2')
+      expect(ctx.text({ session: { id: 's2' } })).toBe('')
+      expect(readBridgeLiveState(t.home, 'web')).not.toBeNull()
+    } finally {
+      t.cleanup()
+      rmSync(vaultA, { recursive: true, force: true })
+      rmSync(vaultB, { recursive: true, force: true })
+    }
+  })
+
+  it('宿主校验 live/active 的 vaultRoot 与文件路径，跨库 active-file 不被采用', async () => {
+    const t = await loadPlugin()
+    const vaultA = mkdtempSync(join(tmpdir(), 'dsh-vault-scope-c-'))
+    const vaultB = mkdtempSync(join(tmpdir(), 'dsh-vault-scope-d-'))
+    try {
+      const outside = join(vaultB, 'outside.md')
+      const inside = join(vaultA, 'inside.md')
+      writeFileSync(outside, 'x', 'utf8')
+      writeFileSync(inside, 'x', 'utf8')
+      const now = Date.now()
+      writeBridgeLiveState(t.home, 'web', makeBridgeLiveState({ sessionId: 's3', vaultRoot: vaultA, now }), 's3')
+      const ctx = t.contexts[0]!
+
+      writeActiveFileState(t.home, 'web', makeActiveFileState({ path: inside, relPath: 'inside.md', vaultRoot: vaultB, name: 'inside.md', text: 'x' }), 's3')
+      expect(ctx.text({ session: { id: 's3' } })).toBe('')
+
+      writeActiveFileState(t.home, 'web', makeActiveFileState({ path: outside, relPath: 'outside.md', vaultRoot: vaultA, name: 'outside.md', text: 'x' }), 's3')
+      expect(ctx.text({ session: { id: 's3' } })).toBe('')
+
+      writeActiveFileState(t.home, 'web', makeActiveFileState({ path: inside, relPath: 'inside.md', vaultRoot: vaultA, name: 'inside.md', text: 'x' }), 's3')
+      expect(ctx.text({ session: { id: 's3' } })).toContain(inside)
+    } finally {
+      t.cleanup()
+      rmSync(vaultA, { recursive: true, force: true })
+      rmSync(vaultB, { recursive: true, force: true })
+    }
+  })
+
+  it('同一 sessionId 的两个本机实例按 PID 隔离；通配回退也只认可本进程 PID', async () => {
+    const t = await loadPlugin()
+    const vaultA = mkdtempSync(join(tmpdir(), 'dsh-vault-pid-a-'))
+    const vaultB = mkdtempSync(join(tmpdir(), 'dsh-vault-pid-b-'))
+    try {
+      const noteA = join(vaultA, 'A.md')
+      const noteB = join(vaultB, 'B.md')
+      writeFileSync(noteA, 'A', 'utf8')
+      writeFileSync(noteB, 'B', 'utf8')
+      const now = Date.now()
+      const own = process.pid
+      const other = own + 1
+      const liveA = writeBridgeLiveState(t.home, 'web', makeBridgeLiveState({ sessionId: 'shared', vaultRoot: vaultA, now }), 'shared', own)
+      const liveB = writeBridgeLiveState(t.home, 'web', makeBridgeLiveState({ sessionId: 'shared', vaultRoot: vaultB, now }), 'shared', other)
+      expect(liveA.ok).toBe(true)
+      expect(liveB.ok).toBe(true)
+      expect(liveA.path).toContain(`pid-${own}`)
+      expect(liveA.path).not.toBe(liveB.path)
+      writeActiveFileState(t.home, 'web', makeActiveFileState({ path: noteA, relPath: 'A.md', vaultRoot: vaultA, name: 'A.md', text: 'A' }), 'shared', own)
+      writeActiveFileState(t.home, 'web', makeActiveFileState({ path: noteB, relPath: 'B.md', vaultRoot: vaultB, name: 'B.md', text: 'B' }), 'shared', other)
+      const ctx = t.contexts[0]!
+      expect(ctx.text({ session: { id: 'shared' } })).toContain(noteA)
+      expect(ctx.text({ session: { id: 'shared' } })).not.toContain(noteB)
+      clearBridgeLiveState(t.home, 'web', 'shared', own)
+      expect(ctx.text({ session: { id: 'shared' } })).toBe('')
+
+      // 另一个 PID 的通配回退不应被本进程读到；换成自己的 PID 后才生效。
+      writeBridgeLiveState(t.home, 'web', makeBridgeLiveState({ sessionId: '*', vaultRoot: vaultA, now }), '*', other)
+      writeActiveFileState(t.home, 'web', makeActiveFileState({ path: noteB, relPath: 'B.md', vaultRoot: vaultB, name: 'B.md', text: 'B' }), '*', other)
+      expect(ctx.text({ session: { id: 'only-other' } })).toBe('')
+      writeBridgeLiveState(t.home, 'web', makeBridgeLiveState({ sessionId: '*', vaultRoot: vaultA, now }), '*', own)
+      writeActiveFileState(t.home, 'web', makeActiveFileState({ path: noteA, relPath: 'A.md', vaultRoot: vaultA, name: 'A.md', text: 'A' }), '*', own)
+      expect(ctx.text({ session: { id: 'only-other' } })).toContain(noteA)
+    } finally {
+      t.cleanup()
+      rmSync(vaultA, { recursive: true, force: true })
+      rmSync(vaultB, { recursive: true, force: true })
     }
   })
 })

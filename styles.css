@@ -697,6 +697,7 @@ a.dsh-changelog-link:hover,
   color: var(--text-muted);
   font-size: var(--font-ui-small);
   line-height: 1.65;
+  white-space: pre-line;
 }
 .dsh-settings-tab .dsh-settings-danger-note {
   margin-top: 4px;
@@ -776,6 +777,7 @@ a.dsh-changelog-link:hover,
 }
 .dsh-settings-tab .setting-item-description {
   line-height: 1.6;
+  white-space: pre-line;
 }
 .dsh-settings-tab .setting-item.setting-item {
   gap: 14px;
