@@ -1,0 +1,8 @@
+﻿v3.4.1 release asset verification (2026-12-21)
+
+main.js release 1,160,380 B sha256 e67d32a49235ff7a7c6455070320642f4df0e6c7d9655a4c3d84be3715c29749 == local repo/installed (byte-identical)
+manifest.json release 348 B sha256 fb4e0a5d2eaea7a15bd028f1231e86a2032a7eb4eca8700d9462d2721580f1fd == local repo/installed; version 3.4.1
+styles.css release 27,248 B sha256 cd43682c2af13e76bc5a370aeee4029ef0d4b8afb50bded4b00221d355ea27e7 == local CRLF styles.css (28,220 B) normalized to LF
+release: id 490990087, tag 3.4.1, draft=false, prerelease=false, published 2026-12-21T09:50:13Z, https://github.com/hjxcloud-tech/dsh-harness/releases/tag/3.4.1
+Actions: run 50773684516 (run_number 124), event=push, branch=3.4.1, head_sha=fbd20abeecc39017dc9dbc1979f0d4f0321abe14, status=completed, conclusion=success
+annotated tag 3.4.1 object 1d690e29e73e4ebee2f91db0ce56ec4d2fbcc65c -> commit fbd20abeecc39017dc9dbc1979f0d4f0321abe14
