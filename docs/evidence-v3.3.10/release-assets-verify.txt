@@ -1,0 +1,8 @@
+v3.3.10 release asset verification (2026-12-21, downloaded from GitHub Release 490629099)
+
+main.js      release 1,097,717 B sha256 d03d3e1fb8811cd67163acd578e5b871812f499180a1feec9b93f5b73146b998 == local repo/installed (byte-identical)
+manifest.json release 349 B sha256 54991877edbf5cb2b6ee051d62b619b43906da102c485cd83e5eb14984abb8ed == local repo/installed; first bytes 123,10,32 (no BOM); version 3.3.10
+styles.css   release 27,198 B sha256 c9f31fe23d07c4b8c26e452d90e8662056ca0023258bbd947aae8581759048c6 == local CRLF styles.css normalized to LF (local 28,168 B)
+release: id 490629099, tag 3.3.10, draft=false, prerelease=false, published 2026-12-21T02:40:08Z, https://github.com/hjxcloud-tech/dsh-harness/releases/tag/3.3.10
+Actions: run 50715684978 (run_number 122), event=push, branch=3.3.10, head_sha=a31e6a70b78740d92d1d75844870e9a6f46adf92, status=completed, conclusion=success
+At 2026-12-21T10:41+08, verification complete.

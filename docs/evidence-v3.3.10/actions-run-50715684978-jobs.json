@@ -1,0 +1,145 @@
+﻿{
+    "total_count":  1,
+    "jobs":  [
+                 {
+                     "id":  156496189718,
+                     "run_id":  50715684978,
+                     "workflow_name":  "Release obsidian plugin",
+                     "head_branch":  "3.3.10",
+                     "run_url":  "https://api.github.com/repos/hjxcloud-tech/dsh-harness/actions/runs/50715684978",
+                     "run_attempt":  1,
+                     "node_id":  "CR_kwDOT5Y5Ss8AAAAkb-ZZFg",
+                     "head_sha":  "a31e6a70b78740d92d1d75844870e9a6f46adf92",
+                     "url":  "https://api.github.com/repos/hjxcloud-tech/dsh-harness/actions/jobs/156496189718",
+                     "html_url":  "https://github.com/hjxcloud-tech/dsh-harness/actions/runs/50715684978/job/156496189718",
+                     "status":  "completed",
+                     "conclusion":  "success",
+                     "created_at":  "2026-12-21T02:38:38Z",
+                     "started_at":  "2026-12-21T02:38:45Z",
+                     "completed_at":  "2026-12-21T02:40:12Z",
+                     "name":  "build",
+                     "steps":  [
+                                   {
+                                       "name":  "Set up job",
+                                       "status":  "completed",
+                                       "conclusion":  "success",
+                                       "number":  1,
+                                       "started_at":  "2026-12-21T02:38:46Z",
+                                       "completed_at":  "2026-12-21T02:38:49Z"
+                                   },
+                                   {
+                                       "name":  "Run actions/checkout@v4",
+                                       "status":  "completed",
+                                       "conclusion":  "success",
+                                       "number":  2,
+                                       "started_at":  "2026-12-21T02:38:49Z",
+                                       "completed_at":  "2026-12-21T02:38:50Z"
+                                   },
+                                   {
+                                       "name":  "Run actions/setup-node@v4",
+                                       "status":  "completed",
+                                       "conclusion":  "success",
+                                       "number":  3,
+                                       "started_at":  "2026-12-21T02:38:50Z",
+                                       "completed_at":  "2026-12-21T02:38:55Z"
+                                   },
+                                   {
+                                       "name":  "Run npm ci",
+                                       "status":  "completed",
+                                       "conclusion":  "success",
+                                       "number":  4,
+                                       "started_at":  "2026-12-21T02:38:55Z",
+                                       "completed_at":  "2026-12-21T02:39:51Z"
+                                   },
+                                   {
+                                       "name":  "Type check (tsc, zero platform dependency)",
+                                       "status":  "completed",
+                                       "conclusion":  "success",
+                                       "number":  5,
+                                       "started_at":  "2026-12-21T02:39:51Z",
+                                       "completed_at":  "2026-12-21T02:39:54Z"
+                                   },
+                                   {
+                                       "name":  "Review-style checks (eslint-disable pairing + manifest BOM/description)",
+                                       "status":  "completed",
+                                       "conclusion":  "success",
+                                       "number":  6,
+                                       "started_at":  "2026-12-21T02:39:54Z",
+                                       "completed_at":  "2026-12-21T02:39:54Z"
+                                   },
+                                   {
+                                       "name":  "Store-review simulation (no @types, same view as the Obsidian reviewer)",
+                                       "status":  "completed",
+                                       "conclusion":  "success",
+                                       "number":  7,
+                                       "started_at":  "2026-12-21T02:39:54Z",
+                                       "completed_at":  "2026-12-21T02:40:02Z"
+                                   },
+                                   {
+                                       "name":  "Run npm run build --if-present",
+                                       "status":  "completed",
+                                       "conclusion":  "success",
+                                       "number":  8,
+                                       "started_at":  "2026-12-21T02:40:02Z",
+                                       "completed_at":  "2026-12-21T02:40:02Z"
+                                   },
+                                   {
+                                       "name":  "Verify release assets (gate)",
+                                       "status":  "completed",
+                                       "conclusion":  "success",
+                                       "number":  9,
+                                       "started_at":  "2026-12-21T02:40:02Z",
+                                       "completed_at":  "2026-12-21T02:40:02Z"
+                                   },
+                                   {
+                                       "name":  "Attest build provenance",
+                                       "status":  "completed",
+                                       "conclusion":  "success",
+                                       "number":  10,
+                                       "started_at":  "2026-12-21T02:40:02Z",
+                                       "completed_at":  "2026-12-21T02:40:05Z"
+                                   },
+                                   {
+                                       "name":  "Create release",
+                                       "status":  "completed",
+                                       "conclusion":  "success",
+                                       "number":  11,
+                                       "started_at":  "2026-12-21T02:40:05Z",
+                                       "completed_at":  "2026-12-21T02:40:08Z"
+                                   },
+                                   {
+                                       "name":  "Post Run actions/setup-node@v4",
+                                       "status":  "completed",
+                                       "conclusion":  "success",
+                                       "number":  21,
+                                       "started_at":  "2026-12-21T02:40:08Z",
+                                       "completed_at":  "2026-12-21T02:40:10Z"
+                                   },
+                                   {
+                                       "name":  "Post Run actions/checkout@v4",
+                                       "status":  "completed",
+                                       "conclusion":  "success",
+                                       "number":  22,
+                                       "started_at":  "2026-12-21T02:40:10Z",
+                                       "completed_at":  "2026-12-21T02:40:10Z"
+                                   },
+                                   {
+                                       "name":  "Complete job",
+                                       "status":  "completed",
+                                       "conclusion":  "success",
+                                       "number":  23,
+                                       "started_at":  "2026-12-21T02:40:10Z",
+                                       "completed_at":  "2026-12-21T02:40:10Z"
+                                   }
+                               ],
+                     "check_run_url":  "https://api.github.com/repos/hjxcloud-tech/dsh-harness/check-runs/156496189718",
+                     "labels":  [
+                                    "ubuntu-latest"
+                                ],
+                     "runner_id":  1000000120,
+                     "runner_name":  "GitHub Actions 1000000120",
+                     "runner_group_id":  0,
+                     "runner_group_name":  "GitHub Actions"
+                 }
+             ]
+}
