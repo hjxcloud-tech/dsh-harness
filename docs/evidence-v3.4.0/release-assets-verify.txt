@@ -1,0 +1,8 @@
+﻿v3.4.0 release asset verification (2026-12-21)
+
+main.js release 1,132,749 B sha256 d3a7decc9bae87a57845798a9a68ac203097d097c83ae3f85ead7b9943b953f4 == local repo/installed (byte-identical)
+manifest.json release 348 B sha256 83307bddd5f140bed477e4443d64d62805a286fbdbd6a479bd5926addf7c44c1 == local repo/installed; version 3.4.0; first bytes 123,10,32 (no BOM)
+styles.css release 27,198 B sha256 c9f31fe23d07c4b8c26e452d90e8662056ca0023258bbd947aae8581759048c6 == local CRLF styles.css (28,168 B) normalized to LF
+release: id 490783257, tag 3.4.0, draft=false, prerelease=false, published 2026-12-21T06:18:26Z, https://github.com/hjxcloud-tech/dsh-harness/releases/tag/3.4.0
+Actions: run 50741650234 (run_number 123), event=push, branch=3.4.0, head_sha=d39b06c47f9f6a82d49fc2d230f8732f7f17363b, status=completed, conclusion=success
+remote README at d39b06c contains 连接已有 DSH / 每库独立实例; old verbose wording removed.
