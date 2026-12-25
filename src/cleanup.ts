@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- Node builtin APIs (fs/path/child_process) are fully typed by the local tsconfig; the review scanner runs without Node type declarations and flags them as any. */
 import { execFile } from 'node:child_process'
 import { copyFile, lstat, mkdir, readdir, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { existsSync, readFileSync, readdirSync, statSync, type Dirent, type Stats } from 'node:fs'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { hasBin as hasBinInEnv, refreshedEnv } from './exec-env'
@@ -114,7 +115,7 @@ export interface BackupDirInfo {
   /** 可排序的时间（manifest.createdAt / timestamp / 旧版目录名时间戳）。 */
   createdAt: string
   manifest: CleanupBackupManifest | null
-  /** manifest 可读（旧版 sessions-only 备份为 false，不能用于配置恢复）。 */
+  /** 可用于配置恢复（manifest 可读，或手动复制备份含 profiles；旧版 sessions-only 为 false）。 */
   valid: boolean
 }
 
@@ -320,6 +321,80 @@ async function isOwnBackup(dir: string): Promise<boolean> {
   )
 }
 
+/**
+ * v3.4.2：目录是否是 DSH 数据目录（含任一强数据条目）。
+ * 手动复制备份常把原 `.dsh` 整个搬走（`D:\dsh-backup-...\.dsh`）或改名为 `dsh`（冻结包）；
+ * 这里只认顶层保留条目，不做深搜。
+ */
+function looksLikeDshDataDir(dir: string): boolean {
+  let names: string[]
+  try {
+    names = readdirSync(dir)
+  } catch {
+    return false
+  }
+  const strong = ['sessions', 'profiles', 'storages', 'settings.yaml', '.credentials.yaml', 'skills', 'attachments']
+  return names.some((name) => strong.includes(name))
+}
+
+/**
+ * v3.4.2：解析备份的数据根（实际 DSH 数据所在目录）。
+ * - 插件写出的备份：数据直接在备份目录下；
+ * - 手动复制的备份：数据在 <备份目录> 本身，或 <备份目录>/.dsh 、<备份目录>/dsh；
+ * - 无法识别返回 null。
+ */
+export function resolveBackupDataDir(dir: string): string | null {
+  const root = resolve(dir)
+  try {
+    if (!statSync(root).isDirectory()) return null
+  } catch {
+    return null
+  }
+  if (looksLikeDshDataDir(root)) return root
+  for (const sub of ['.dsh', 'dsh']) {
+    const nested = join(root, sub)
+    try {
+      if (statSync(nested).isDirectory() && looksLikeDshDataDir(nested)) return nested
+    } catch {
+      // 子目录不存在或不可读：继续尝试下一个
+    }
+  }
+  return null
+}
+
+/**
+ * v3.4.2：自动发现备份的扫描根——DSH home 的同父目录、用户主目录、各盘根（只扫一层子目录）。
+ * Windows 盘根（如 D:\）正是用户手动备份（dsh-backup-… / dsh-freeze-…）常放的位置。
+ */
+export function defaultBackupScanRoots(home: string, platform: string = process.platform): string[] {
+  const roots: string[] = []
+  const key = (p: string): string => (platform === 'win32' ? p.toLowerCase() : p)
+  const add = (p: string): void => {
+    if (p === '') return
+    const r = resolve(p)
+    if (!roots.some((x) => key(x) === key(r))) roots.push(r)
+  }
+  add(dirname(resolve(home)))
+  try {
+    add(homedir())
+  } catch {
+    // 取不到用户主目录时忽略
+  }
+  if (platform === 'win32') {
+    for (let i = 0; i < 26; i += 1) {
+      const drive = `${String.fromCharCode(65 + i)}:\\`
+      try {
+        if (existsSync(drive)) add(drive)
+      } catch {
+        // 不可访问的盘符跳过
+      }
+    }
+  } else {
+    add('/')
+  }
+  return roots
+}
+
 /** 自动备份目录名后缀：`<home 名>-backup-<yyyyMMdd-HHmmss>`。 */
 const BACKUP_SUFFIX_RE = /^\d{8}-\d{6}$/
 
@@ -375,13 +450,58 @@ export async function pruneOldBackups(home: string, keepDir: string): Promise<st
 
 /**
  * 列出 DSH home 旁的本插件备份（含手动/自动/旧版 sessions-only），按时间倒序。
- * 只认 `<home 名>-backup-...` 命名的同父目录（外加 `extraDirs` 显式指定）；
- * 非本插件产物（无 manifest 且非旧版 sessions 形态）不会出现在列表里。
+ * ① 只认 `<home 名>-backup-...` 命名的同父目录（插件写出的手动/自动/旧版备份）；
+ * ② `extraDirs` 显式指定与 ③ `scanRoots` 一层子目录扫描（v3.4.2）还会识别手动复制的备份：
+ *    目录本身或 `.dsh`/`dsh` 子目录含 DSH 数据即可；无 manifest 的标 manual/protected，
+ *    含 profiles 时 valid=true（可用于配置恢复）。
+ * 非备份目录（无 manifest、非旧版 sessions 形态、也不含 DSH 数据）不会出现在列表里。
  */
-export async function listDshBackups(home: string, opts: { extraDirs?: string[] } = {}): Promise<BackupDirInfo[]> {
-  const parent = dirname(resolve(home))
-  const prefix = `${basename(resolve(home))}-backup-`
-  const candidates = new Map<string, string>()
+export async function listDshBackups(
+  home: string,
+  opts: { extraDirs?: string[]; scanRoots?: string[] } = {},
+): Promise<BackupDirInfo[]> {
+  const homeResolved = resolve(home)
+  const parent = dirname(homeResolved)
+  const prefix = `${basename(homeResolved)}-backup-`
+  const out: BackupDirInfo[] = []
+  const seen = new Set<string>()
+
+  const addFromDir = async (dataDir: string, name: string, allowUnmanifested: boolean): Promise<void> => {
+    const dir = resolve(dataDir)
+    if (dir === homeResolved || seen.has(dir)) return
+    const manifest = readCleanupManifest(dir)
+    if (manifest !== null) {
+      // 自家备份：manifest 里必须有 dshHome（旧版也有）
+      if (typeof manifest.dshHome !== 'string' || manifest.dshHome === '') return
+      const manual = manifest.protected === true || manifest.kind === 'manual' || name.includes(MANUAL_BACKUP_MARK)
+      const kind: BackupDirInfo['kind'] = manual ? 'manual' : manifest.kind === 'pre-upgrade' ? 'pre-upgrade' : 'full'
+      const createdAt = manifest.createdAt ?? manifest.timestamp ?? ''
+      seen.add(dir)
+      out.push({ dir, name, kind, protected: manual, createdAt, manifest, valid: true })
+      return
+    }
+    // 旧版「升级前备份」形态（只有 sessions/ 或 sessions-<时间戳>/）：只做列表展示，不能用于配置恢复
+    if (await isOwnBackup(dir)) {
+      const m = /sessions-(\d{8})-(\d{6})/.exec(name)
+      const createdAt = m !== null ? `${m[1].slice(0, 4)}-${m[1].slice(4, 6)}-${m[1].slice(6, 8)}T${m[2].slice(0, 2)}:${m[2].slice(2, 4)}:${m[2].slice(4, 6)}` : ''
+      seen.add(dir)
+      out.push({ dir, name, kind: 'legacy', protected: false, createdAt, manifest: null, valid: false })
+      return
+    }
+    if (!allowUnmanifested) return
+    if (!looksLikeDshDataDir(dir)) return
+    // v3.4.2：手动复制的备份（无 manifest）。含 profiles 才可用于配置恢复。
+    let createdAt = ''
+    try {
+      createdAt = statSync(dir).mtime.toISOString()
+    } catch {
+      createdAt = ''
+    }
+    seen.add(dir)
+    out.push({ dir, name, kind: 'manual', protected: true, createdAt, manifest: null, valid: existsSync(join(dir, 'profiles')) })
+  }
+
+  // ① 同父目录的插件备份命名模式（原有行为）
   let names: string[] = []
   try {
     names = await readdir(parent)
@@ -394,31 +514,39 @@ export async function listDshBackups(home: string, opts: { extraDirs?: string[] 
     const isAuto = BACKUP_SUFFIX_RE.test(rest)
     const isManual = rest.startsWith('manual-') && MANUAL_SUFFIX_RE.test(rest.slice('manual-'.length))
     if (!isAuto && !isManual) continue
-    candidates.set(resolve(join(parent, name)), name)
+    await addFromDir(join(parent, name), name, false)
   }
+
+  // ② 显式指定的目录（含用户手填的恢复来源）
   for (const extra of opts.extraDirs ?? []) {
-    const full = resolve(extra)
-    if (existsSync(full) && !candidates.has(full)) candidates.set(full, basename(full))
+    if (!existsSync(extra)) continue
+    const dataRoot = resolveBackupDataDir(extra)
+    if (dataRoot === null) continue
+    const label = resolve(dataRoot) === resolve(extra) ? basename(extra) : `${basename(extra)}/${basename(dataRoot)}`
+    await addFromDir(dataRoot, label, true)
   }
-  const out: BackupDirInfo[] = []
-  for (const [dir, name] of candidates) {
-    const manifest = readCleanupManifest(dir)
-    if (manifest !== null) {
-      // 自家备份：manifest 里必须有 dshHome（旧版也有）
-      if (typeof manifest.dshHome !== 'string' || manifest.dshHome === '') continue
-      const manual = manifest.protected === true || manifest.kind === 'manual' || name.includes(MANUAL_BACKUP_MARK)
-      const kind: BackupDirInfo['kind'] = manual ? 'manual' : manifest.kind === 'pre-upgrade' ? 'pre-upgrade' : 'full'
-      const createdAt = manifest.createdAt ?? manifest.timestamp ?? ''
-      out.push({ dir, name, kind, protected: manual, createdAt, manifest, valid: true })
+
+  // ③ 自动发现：扫描根的一层子目录
+  for (const root of opts.scanRoots ?? []) {
+    let entries: Dirent[] = []
+    try {
+      entries = readdirSync(root, { withFileTypes: true })
+    } catch {
       continue
     }
-    // 旧版「升级前备份」形态（只有 sessions/ 或 sessions-<时间戳>/）：只做列表展示，不能用于配置恢复
-    if (await isOwnBackup(dir)) {
-      const m = /sessions-(\d{8})-(\d{6})/.exec(name)
-      const createdAt = m !== null ? `${m[1].slice(0, 4)}-${m[1].slice(4, 6)}-${m[1].slice(6, 8)}T${m[2].slice(0, 2)}:${m[2].slice(2, 4)}:${m[2].slice(4, 6)}` : ''
-      out.push({ dir, name, kind: 'legacy', protected: false, createdAt, manifest: null, valid: false })
+    for (const e of entries) {
+      if (!e.isDirectory()) continue
+      const outer = join(root, e.name)
+      if (resolve(outer) === homeResolved) continue
+      const dataRoot = resolveBackupDataDir(outer)
+      if (dataRoot === null) continue
+      const heuristic = /dsh|deepseek|backup|freeze|snapshot|备份|快照/i.test(e.name)
+      if (!heuristic && readCleanupManifest(dataRoot) === null) continue
+      const label = resolve(dataRoot) === resolve(outer) ? e.name : `${e.name}/${basename(dataRoot)}`
+      await addFromDir(dataRoot, label, true)
     }
   }
+
   out.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.name.localeCompare(a.name))
   return out
 }
@@ -441,7 +569,7 @@ export interface BackupDirProbe {
   dir: string
   /** 可读的 manifest（null＝不是本插件的全量备份）。 */
   manifest: CleanupBackupManifest | null
-  /** true＝manifest 可读，可用于配置恢复。 */
+  /** true＝可用于配置恢复（manifest 可读，或手动复制备份含 profiles）。 */
   usableForConfig: boolean
   /** true＝目录含 sessions/profiles 等备份条目，可用于聊天记录修复参考。 */
   usableForSessions: boolean
@@ -451,8 +579,9 @@ export interface BackupDirProbe {
 
 /**
  * 检查用户填写的备份目录（v3.2.1「从备份修复」用）：
- * 必须存在、是目录、含本插件的备份条目（sessions/profiles 等）；manifest 是否可读决定能否恢复配置。
- * 纯本地判断，不读大文件；返回的 `dir` 已 resolve，便于直接回填输入框。
+ * 必须存在、是目录、含备份条目（sessions/profiles 等）；v3.4.2 额外接受手动复制备份
+ * （数据在目录本身或 .dsh/dsh 子目录），返回的 `dir` 是实际数据根（可直接回填输入框）。
+ * manifest 可读或含 profiles 时可恢复配置。纯本地判断，不读大文件。
  */
 export function probeBackupDir(raw: string): BackupDirProbe {
   const input = String(raw ?? '').trim()
@@ -484,19 +613,24 @@ export function probeBackupDir(raw: string): BackupDirProbe {
     return fail('missing')
   }
   if (!isDir) return fail('notDir')
+  // v3.4.2：手动复制备份（数据在目录本身或 .dsh/dsh 子目录）→ 解析到实际数据根
+  const dataDir = resolveBackupDataDir(dir) ?? dir
   let names: string[] = []
   try {
-    names = readdirSync(dir)
+    names = readdirSync(dataDir)
   } catch {
     names = []
   }
   const entries = CLEANUP_KEEP_ITEMS.filter((name) => names.includes(name))
-  const manifest = readCleanupManifest(dir)
-  const usableForConfig = manifest !== null && typeof manifest.dshHome === 'string' && manifest.dshHome !== ''
+  const manifest = readCleanupManifest(dataDir) ?? readCleanupManifest(dir)
+  const usableForConfig =
+    manifest !== null
+      ? typeof manifest.dshHome === 'string' && manifest.dshHome !== ''
+      : entries.includes('profiles')
   const usableForSessions = entries.includes('sessions') || entries.includes('profiles')
   if (entries.length === 0) return fail('emptyDir', manifest)
   if (!usableForConfig && !usableForSessions) return fail('notBackup', manifest, entries)
-  return { ok: true, dir, manifest, usableForConfig, usableForSessions, entries }
+  return { ok: true, dir: dataDir, manifest, usableForConfig, usableForSessions, entries }
 }
 
 /** 同一秒重复备份时分配唯一目录：`<base>` 已存在则依次尝试 `<base>-2`、`<base>-3`…（绝不覆盖旧备份）。 */
@@ -684,6 +818,199 @@ export async function restoreDshData(backupDir: string, home: string): Promise<R
   }
   const links = await restoreLinks(home, manifest?.links ?? [])
   return { restored, linksRestored: links.ok, linksFailed: links.failed }
+}
+
+/** v3.4.2：从备份补回的缺失聊天记录统计。 */
+export interface ChatHistoryRestoreOutcome {
+  /** 新补回的会话文件数（已存在的不覆盖）。 */
+  sessionsCopied: number
+  /** 新补回的投影缓存文件数。 */
+  cachesCopied: number
+  /** 合并进 workspace.json 的会话登记数。 */
+  workspaceSessionsAdded: number
+  /** workspace.json 是否被改动。 */
+  workspaceChanged: boolean
+  warnings: string[]
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** 扫描 sessions 目录，收集磁盘上实际存在的会话 id（session-<uuid> 目录名）。 */
+function collectDiskSessionIds(home: string): Set<string> {
+  const ids = new Set<string>()
+  const walk = (dir: string): void => {
+    let entries: Dirent[]
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const e of entries) {
+      if (!e.isDirectory()) continue
+      if (/^session-/.test(e.name)) ids.add(e.name)
+      walk(join(dir, e.name))
+    }
+  }
+  walk(join(home, 'sessions'))
+  return ids
+}
+
+/** Windows 路径不区分大小写；统一比较。 */
+function sameWorkspacePath(a: string, b: string): boolean {
+  const norm = (p: string): string => resolve(p).replaceAll('\\', '/').replace(/\/+$/, '')
+  const na = norm(a)
+  const nb = norm(b)
+  return process.platform === 'win32' ? na.toLowerCase() === nb.toLowerCase() : na === nb
+}
+
+/**
+ * v3.4.2：把备份 workspace.json 的会话登记合并进当前 workspace.json（只加不减）。
+ * 只登记磁盘上确实存在的会话（diskIds），避免造出指向缺失日志的幽灵条目。
+ */
+function mergeWorkspaceRegistration(
+  homeWs: unknown,
+  backupWs: Record<string, unknown>,
+  diskIds: Set<string>,
+): { value: unknown; changed: boolean; added: number } {
+  const hadHome = isPlainObject(homeWs)
+  const base: Record<string, unknown> = hadHome ? structuredClone(homeWs) : structuredClone(backupWs)
+  let added = 0
+
+  const tables = isPlainObject(base.tables) ? base.tables : (base.tables = {})
+  // 当前 workspace.json 缺失/无效时 base 来自备份；登记表必须从空开始重建，
+  // 否则下面会把备份原条目当作「已存在」，其幽灵 sessionIds 会绕过 diskIds 过滤。
+  if (!hadHome) tables.workspaces = {}
+  const workspaces = isPlainObject(tables.workspaces) ? tables.workspaces : (tables.workspaces = {})
+  const globals = isPlainObject(base.global) ? base.global : (base.global = {})
+  if (!hadHome) {
+    globals.workspaceIds = []
+    delete globals.defaultWorkspaceId
+  }
+  const wsIds = Array.isArray(globals.workspaceIds) ? globals.workspaceIds : (globals.workspaceIds = [])
+
+  const backupTables = isPlainObject(backupWs.tables) ? backupWs.tables : null
+  const backupWorkspaces =
+    backupTables !== null && isPlainObject(backupTables.workspaces) ? backupTables.workspaces : null
+  if (backupWorkspaces === null) return { value: base, changed: false, added: 0 }
+
+  for (const [bId, rawBw] of Object.entries(backupWorkspaces)) {
+    if (!isPlainObject(rawBw)) continue
+    const bPath = typeof rawBw.path === 'string' ? rawBw.path : ''
+    const bSessions = Array.isArray(rawBw.sessionIds)
+      ? rawBw.sessionIds.filter((s): s is string => typeof s === 'string' && diskIds.has(s))
+      : []
+
+    let targetKey = Object.keys(workspaces).find((k) => {
+      const w = workspaces[k]
+      return isPlainObject(w) && typeof w.path === 'string' && bPath !== '' && sameWorkspacePath(w.path, bPath)
+    })
+    if (targetKey === undefined && isPlainObject(workspaces[bId])) targetKey = bId
+
+    if (targetKey === undefined) {
+      if (bSessions.length === 0) continue
+      workspaces[bId] = { ...structuredClone(rawBw), sessionIds: bSessions.slice() }
+      if (!wsIds.includes(bId)) wsIds.push(bId)
+      if (typeof globals.defaultWorkspaceId !== 'string' || globals.defaultWorkspaceId === '') globals.defaultWorkspaceId = bId
+      added += bSessions.length
+      continue
+    }
+
+    const w = workspaces[targetKey]
+    if (!isPlainObject(w)) continue
+    const cur = Array.isArray(w.sessionIds) ? w.sessionIds.filter((s): s is string => typeof s === 'string') : []
+    let touched = false
+    for (const sid of bSessions) {
+      if (cur.includes(sid)) continue
+      cur.push(sid)
+      added += 1
+      touched = true
+    }
+    if (touched) w.sessionIds = cur
+  }
+
+  // 默认工作区若指向被过滤掉的幽灵条目（或本来为空），落到第一个确实恢复出的工作区。
+  if (typeof globals.defaultWorkspaceId !== 'string' || !isPlainObject(workspaces[globals.defaultWorkspaceId])) {
+    const firstWorkspace = Object.keys(workspaces)[0]
+    if (firstWorkspace !== undefined) globals.defaultWorkspaceId = firstWorkspace
+  }
+
+  return { value: base, changed: added > 0, added }
+}
+
+/**
+ * v3.4.2：把备份里当前 home 缺失的聊天记录补回来并合并 workspace 登记。
+ * - `sessions/` 与 `storages/session_projcache/`：只复制缺失文件，绝不覆盖现有文件；
+ * - `storages/workspace.json`：按工作区（同路径或同 id）合并备份里的 sessionIds（只加不减），
+ *   且只登记磁盘上确实存在的会话；
+ * - 返回补回数量与警告；失败不抛错（由调用方继续修复流程并展示警告）。
+ */
+export async function restoreMissingChatHistoryFromBackup(
+  backupDataDir: string,
+  home: string,
+): Promise<ChatHistoryRestoreOutcome> {
+  const out: ChatHistoryRestoreOutcome = {
+    sessionsCopied: 0,
+    cachesCopied: 0,
+    workspaceSessionsAdded: 0,
+    workspaceChanged: false,
+    warnings: [],
+  }
+  const srcRoot = resolve(backupDataDir)
+  const homeRoot = resolve(home)
+
+  const srcSessions = join(srcRoot, 'sessions')
+  if (existsSync(srcSessions)) {
+    try {
+      out.sessionsCopied = (await copyTreeSafe(srcSessions, join(homeRoot, 'sessions'), false)).files
+    } catch (err) {
+      out.warnings.push(`补回聊天记录失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  const srcCache = join(srcRoot, 'storages', 'session_projcache')
+  if (existsSync(srcCache)) {
+    try {
+      out.cachesCopied = (await copyTreeSafe(srcCache, join(homeRoot, 'storages', 'session_projcache'), false)).files
+    } catch (err) {
+      out.warnings.push(`补回会话投影缓存失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  const backupWsPath = join(srcRoot, 'storages', 'workspace.json')
+  if (!existsSync(backupWsPath)) return out
+  let backupWs: unknown
+  try {
+    backupWs = JSON.parse(readFileSync(backupWsPath, 'utf8'))
+  } catch {
+    out.warnings.push('备份的 workspace.json 无法解析，未合并会话登记')
+    return out
+  }
+  if (!isPlainObject(backupWs)) return out
+
+  const homeWsPath = join(homeRoot, 'storages', 'workspace.json')
+  let homeWs: unknown = null
+  if (existsSync(homeWsPath)) {
+    try {
+      homeWs = JSON.parse(readFileSync(homeWsPath, 'utf8'))
+    } catch {
+      out.warnings.push('当前 workspace.json 无法解析，未合并会话登记（原文件未改动）')
+      return out
+    }
+  }
+
+  const diskIds = collectDiskSessionIds(homeRoot)
+  const merged = mergeWorkspaceRegistration(homeWs, backupWs, diskIds)
+  if (!merged.changed) return out
+  try {
+    await mkdir(dirname(homeWsPath), { recursive: true })
+    await writeFile(homeWsPath, JSON.stringify(merged.value, null, 2) + '\n', 'utf8')
+    out.workspaceChanged = true
+    out.workspaceSessionsAdded = merged.added
+  } catch (err) {
+    out.warnings.push(`写入 workspace.json 失败：${err instanceof Error ? err.message : String(err)}`)
+  }
+  return out
 }
 
 /** 读取备份清单（用于校验/展示）；失败返回 null。 */

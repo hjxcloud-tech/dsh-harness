@@ -43,7 +43,7 @@ DSH for Obsidian is a desktop plugin that embeds the native [DeepSeek Harness](h
 
 ### Requirements & install
 - Obsidian **desktop v1.7.2+**. Windows and macOS are supported; Linux is a preview.
-- DSH verified range: **0.1.5-rc.1 – 0.3.0-rc.4**. DSH 0.3.0 requires Node `^24.22.3 || >=26.13.1`; one-click setup prepares a matching Node automatically. Versions outside the range are not promised.
+- DSH verified range: **0.1.5-rc.1 – 0.3.0-rc.5**. DSH 0.3.0 requires Node `^24.22.3 || >=26.13.1`; one-click setup prepares a matching Node automatically. Versions outside the range are not promised.
 - A model API key for DSH (DeepSeek by default; any OpenAI/Anthropic-compatible endpoint or a local model also works).
 - Install from the community store (Settings → Community plugins → Browse → search “DeepSeek Harness”), from an existing local DSH via one-click detect & configure, connect to an already running DSH in Settings → Service runtime → Connection → Connection mode, or from source (`npm install && npm run build`).
 
@@ -144,7 +144,7 @@ DSH for Obsidian 是一个桌面插件：在 Obsidian 内嵌 [DeepSeek Harness](
 
 ### 环境要求与安装
 - Obsidian **桌面版 v1.7.2+**；支持 Windows 与 macOS，Linux 为预览支持。
-- DSH 实测适配区间：**0.1.5-rc.1 – 0.3.0-rc.4**。DSH 0.3.0 要求 Node `^24.22.3 || >=26.13.1`，一键配置会自动准备匹配的 Node；超出区间不作承诺。
+- DSH 实测适配区间：**0.1.5-rc.1 – 0.3.0-rc.5**。DSH 0.3.0 要求 Node `^24.22.3 || >=26.13.1`，一键配置会自动准备匹配的 Node；超出区间不作承诺。
 - DSH 模型 API key：默认 DeepSeek 官方 API，也可配置 OpenAI/Anthropic 兼容端点或本地模型。
 - 安装：社区商店（设置 → 第三方插件 → 浏览 → 搜索「DeepSeek Harness」）；本机已有 DSH 时用「一键检测配置」；已有 DSH 正在运行时可在「服务运行 → 连接 → 连接方式」选择「外部 DSH」；或源码构建（`npm install && npm run build`）。
 

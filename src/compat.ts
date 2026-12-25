@@ -8,9 +8,9 @@
  * 事实来源（逐条核实，勿凭印象改动）：
  * - **下界 `0.1.5-rc.1`**：0.1.5 系已实测适配（隔离认证矩阵 11/11 + 沙盒 UI 6/6 + 真机），
  *   且 0.1.5 起输入框换成 Lexical 受控编辑器、桥接的写入与注入策略都是按它校准的；
- * - **上界 `0.3.0-rc.4`**：rc.4 相对 rc.3 的 35 项触点计数全部一致（32 项 same、3 项 absent-both，
- *   GONE/NEW/moved=0），包集 388 个无增删，扫描文件维持 1484；9 个变更包中 7 个仅版本/commit 串，
- *   另两个是 `dsh-tool-bash` / `dsh-client-ui-tool` 的 Bash 工具 description 可选兼容调整，不涉插件接缝。
+ * - **上界 `0.3.0-rc.5`**：rc.5 相对 rc.4 的 35 项触点计数全部一致（32 项 same、3 项 absent-both，
+ *   GONE/NEW/moved=0），包集 388 个无增删，扫描文件维持 1484；`dsh-client-connection`、
+ *   `dsh-host-authentication-token`、`dsh-host-webserver` 鉴权源文件与 rc.4 逐字节一致。
  *   0.3.0 线的基础变化（rc.2 起）：把浏览器准入从 connection
  *   实例搬到 webserver 事件（`webserver/authorize` / `webserver/request`），删除了 `authenticatedUrl` /
  *   `requestRejection` / `authorizeIndex`；桥接新增事件级 V3 适配器（entry-url 取 token、两条 prepend
@@ -38,7 +38,7 @@ import type { SeamScanResult } from './compat-diff'
 /** 已实测适配的 DSH 版本下界（含）。 */
 export const DSH_ADAPTED_MIN = '0.1.5-rc.1'
 /** 已实测适配的 DSH 版本上界（含）——高于它属「插件还没跟上」。 */
-export const DSH_ADAPTED_MAX_TESTED = '0.3.0-rc.4'
+export const DSH_ADAPTED_MAX_TESTED = '0.3.0-rc.5'
 
 /**
  * 已实测的具体版本（信息栏文案与判定共用；新增实测版本时在此登记）。
@@ -224,6 +224,15 @@ export const DSH_ADAPTED_MAX_TESTED = '0.3.0-rc.4'
  *       `verify-at-source-e2e --bin <rc.4>` **25/25**（含 H6–H8）；`verify-session-repair` 同版本 v4 分支
  *       **PASS**。证据见 `docs/evidence-v3.3.7/`。
  *    ④ `COMPAT_BASELINE_FILES` 保持 1484，触点表计数不变；`DSH_NODE_TABLE_VERIFIED_THROUGH` 同步升至 rc.4。
+ *  · `0.3.0-rc.5`：2026-12-24 **本机真机运行 + 触点复验**（用户已将全局 CLI 升级为 0.3.0-rc.5 并实际运行；
+ *    本机 3080 由 rc.5 进程持有，Obsidian 面板心跳 `api=200`；隔离 rc.4 树与 rc.5 全局树对比：35 项中
+ *    32 same、3 absent-both，GONE/NEW/moved=0；包集 388 个无增删；扫描文件 1484→1484；
+ *    鉴权接缝 `dsh-client-connection` / `dsh-host-authentication-token` / `dsh-host-webserver` 源文件与 rc.4
+ *    逐字节一致；`engines.node` 仍为 `^24.22.3 || >=26.13.1`）：
+ *    ① `DSH_ADAPTED_MAX_TESTED` 升至 rc.5、`DSH_TESTED_VERSIONS` 追加 rc.5；
+ *    ② `COMPAT_BASELINE_VERSION` / `DSH_NODE_TABLE_VERIFIED_THROUGH` 同步升至 rc.5，基线文件数保持 1484，
+ *       触点指纹计数不变（同批重抓）；证据见 `docs/evidence-v3.4.2/`。
+ *    同日回修 v3.4.2 桥接：V3 分支补包 `conn.admit()`，覆盖直接调用连接服务准入门的插件路由（dsh-market）。
  */
 export const DSH_TESTED_VERSIONS: readonly string[] = [
   '0.1.5-rc.1',
@@ -241,6 +250,7 @@ export const DSH_TESTED_VERSIONS: readonly string[] = [
   '0.3.0-rc.2',
   '0.3.0-rc.3',
   '0.3.0-rc.4',
+  '0.3.0-rc.5',
 ]
 /**
  * 适配等级。

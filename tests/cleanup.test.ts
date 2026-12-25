@@ -11,6 +11,7 @@ import {
   CLEANUP_MANIFEST,
   CLEANUP_WIPE_DIRS,
   countSessionLogs,
+  defaultBackupScanRoots,
   defaultCleanupBackupDir,
   defaultManualBackupDir,
   findLatestBackup,
@@ -20,6 +21,8 @@ import {
   probeBackupDir,
   pruneOldBackups,
   readCleanupManifest,
+  resolveBackupDataDir,
+  restoreMissingChatHistoryFromBackup,
   restoreDshData,
   npmGlobalHasDshOutput,
   uninstallGlobalCli,
@@ -609,5 +612,163 @@ describe('probeBackupDir（v3.2.1「从备份修复」目录校验）', () => {
     expect(probe.ok).toBe(false)
     expect(probe.reason).toBe('notBackup')
     expect(probe.entries).toEqual(['skills'])
+  })
+})
+
+describe('v3.4.2 备份自动识别（手动复制的备份 + 自动备份）', () => {
+  it('scanRoots 发现 .dsh / dsh 子目录形态的手动备份与盘根命名；现用 home 不算备份', async () => {
+    const root = tempDir('dsh-manual-scan-')
+    const home = join(root, '.dsh')
+    mkdirSync(join(home, 'sessions', 'ws', 'session-live'), { recursive: true })
+    writeFileSync(join(home, 'sessions', 'ws', 'session-live', 'session.v4.jsonl.zstd'), 'live')
+
+    const copied = join(root, 'dsh-backup-20261214-1240')
+    mkdirSync(join(copied, '.dsh', 'sessions', 'ws', 'session-old'), { recursive: true })
+    mkdirSync(join(copied, '.dsh', 'profiles', 'web'), { recursive: true })
+    mkdirSync(join(copied, '.dsh', 'storages'), { recursive: true })
+    writeFileSync(join(copied, '.dsh', 'sessions', 'ws', 'session-old', 'session.v4.jsonl.zstd'), 'old')
+    writeFileSync(join(copied, '.dsh', 'profiles', 'web', 'cordis.patch.yml'), '[]\n')
+
+    const freeze = join(root, 'dsh-freeze-20261113-1440')
+    mkdirSync(join(freeze, 'dsh', 'sessions', 'ws', 'session-frozen'), { recursive: true })
+    writeFileSync(join(freeze, 'dsh', 'sessions', 'ws', 'session-frozen', 'session.v4.jsonl.zstd'), 'frozen')
+
+    const list = await listDshBackups(home, { scanRoots: [root] })
+    const copy = list.find((b) => b.dir === join(copied, '.dsh'))
+    expect(copy).toBeDefined()
+    expect(copy?.kind).toBe('manual')
+    expect(copy?.protected).toBe(true)
+    expect(copy?.valid).toBe(true)
+    expect(copy?.manifest).toBeNull()
+    expect(copy?.name).toBe('dsh-backup-20261214-1240/.dsh')
+    const frozen = list.find((b) => b.dir === join(freeze, 'dsh'))
+    expect(frozen).toBeDefined()
+    expect(frozen?.valid).toBe(false)
+    expect(list.some((b) => b.dir === home)).toBe(false)
+
+    // 直接指定手动备份外层目录（extraDirs）也能识别
+    const viaExtra = await listDshBackups(home, { extraDirs: [copied] })
+    expect(viaExtra.some((b) => b.dir === join(copied, '.dsh'))).toBe(true)
+  })
+
+  it('probeBackupDir 接受手动复制备份的外层目录并解析到实际数据根；数据根再次探测仍可用', () => {
+    const root = tempDir('dsh-probe-manual-copy-')
+    const outer = join(root, 'dsh-backup-20261214-1240')
+    mkdirSync(join(outer, '.dsh', 'sessions', 'ws', 'session-a'), { recursive: true })
+    mkdirSync(join(outer, '.dsh', 'profiles', 'web'), { recursive: true })
+    writeFileSync(join(outer, '.dsh', 'profiles', 'web', 'cordis.patch.yml'), '[]\n')
+    const p = probeBackupDir(outer)
+    expect(p.ok).toBe(true)
+    expect(p.dir).toBe(join(outer, '.dsh'))
+    expect(p.usableForConfig).toBe(true)
+    expect(p.usableForSessions).toBe(true)
+    expect(probeBackupDir(p.dir).ok).toBe(true)
+    expect(resolveBackupDataDir(outer)).toBe(join(outer, '.dsh'))
+  })
+
+  it('defaultBackupScanRoots 含数据目录同父目录，且去重', () => {
+    const home = join(tempDir('dsh-scan-roots-'), '.dsh')
+    const roots = defaultBackupScanRoots(home)
+    expect(roots).toContain(join(home, '..'))
+    expect(new Set(roots.map((r) => r.toLowerCase())).size).toBe(roots.length)
+  })
+})
+
+describe('v3.4.2 从备份补回缺失聊天记录', () => {
+  it('只补缺失会话文件、合并 workspace 登记；不覆盖现有会话，不登记磁盘缺失的会话', async () => {
+    const root = tempDir('dsh-history-restore-')
+    const home = join(root, '.dsh')
+    mkdirSync(join(home, 'sessions', '--ws--', 'session-live'), { recursive: true })
+    mkdirSync(join(home, 'storages'), { recursive: true })
+    writeFileSync(join(home, 'sessions', '--ws--', 'session-live', 'session.v4.jsonl.zstd'), 'live-newer')
+    writeFileSync(
+      join(home, 'storages', 'workspace.json'),
+      JSON.stringify({
+        global: { defaultWorkspaceId: 'w1', workspaceIds: ['w1'] },
+        tables: { workspaces: { w1: { path: 'D:\\Notes', sessionIds: ['session-live'] } } },
+      }),
+    )
+
+    const backup = join(root, 'dsh-backup-20261214-1240', '.dsh')
+    mkdirSync(join(backup, 'sessions', '--ws--', 'session-old'), { recursive: true })
+    mkdirSync(join(backup, 'sessions', '--ws--', 'session-live'), { recursive: true })
+    mkdirSync(join(backup, 'sessions', '--other--', 'session-other'), { recursive: true })
+    mkdirSync(join(backup, 'storages', 'session_projcache', 'sessions'), { recursive: true })
+    writeFileSync(join(backup, 'sessions', '--ws--', 'session-old', 'session.v4.jsonl.zstd'), 'old-bytes')
+    writeFileSync(join(backup, 'sessions', '--ws--', 'session-live', 'session.v4.jsonl.zstd'), 'live-stale')
+    writeFileSync(join(backup, 'sessions', '--other--', 'session-other', 'session.v4.jsonl.zstd'), 'other')
+    writeFileSync(join(backup, 'storages', 'session_projcache', 'sessions', 'session-old.json'), 'cache-old')
+    writeFileSync(
+      join(backup, 'storages', 'workspace.json'),
+      JSON.stringify({
+        global: { defaultWorkspaceId: 'w1', workspaceIds: ['w1'] },
+        tables: {
+          workspaces: {
+            w1: { path: 'D:\\Notes', sessionIds: ['session-live', 'session-old', 'session-ghost'] },
+            w2: { path: 'E:\\Other', sessionIds: ['session-other'] },
+          },
+        },
+      }),
+    )
+
+    const outcome = await restoreMissingChatHistoryFromBackup(backup, home)
+    expect(outcome.sessionsCopied).toBe(2)
+    expect(outcome.cachesCopied).toBe(1)
+    expect(outcome.workspaceSessionsAdded).toBe(2)
+    expect(outcome.workspaceChanged).toBe(true)
+    // 现有会话文件不被覆盖
+    expect(readFileSync(join(home, 'sessions', '--ws--', 'session-live', 'session.v4.jsonl.zstd'), 'utf8')).toBe('live-newer')
+    expect(existsSync(join(home, 'sessions', '--ws--', 'session-old', 'session.v4.jsonl.zstd'))).toBe(true)
+    const ws = JSON.parse(readFileSync(join(home, 'storages', 'workspace.json'), 'utf8')) as {
+      global: { workspaceIds: string[] }
+      tables: { workspaces: Record<string, { sessionIds: string[] }> }
+    }
+    expect(ws.tables.workspaces.w1?.sessionIds).toEqual(['session-live', 'session-old'])
+    expect(ws.tables.workspaces.w2?.sessionIds).toEqual(['session-other'])
+    expect(ws.global.workspaceIds).toContain('w2')
+
+    const again = await restoreMissingChatHistoryFromBackup(backup, home)
+    expect(again.sessionsCopied).toBe(0)
+    expect(again.workspaceSessionsAdded).toBe(0)
+    expect(again.workspaceChanged).toBe(false)
+  })
+
+  it('workspace.json 缺失时从备份重建登记，但只保留磁盘上存在的会话并修正默认工作区', async () => {
+    const root = tempDir('dsh-history-restore-no-workspace-')
+    const home = join(root, '.dsh')
+    mkdirSync(join(home, 'sessions', '--ws--', 'session-ok'), { recursive: true })
+    writeFileSync(join(home, 'sessions', '--ws--', 'session-ok', 'session.v4.jsonl.zstd'), 'ok')
+
+    const backup = join(root, 'dsh-backup-20261214-1240', '.dsh')
+    mkdirSync(join(backup, 'sessions', '--ws--', 'session-ok'), { recursive: true })
+    mkdirSync(join(backup, 'storages'), { recursive: true })
+    writeFileSync(join(backup, 'sessions', '--ws--', 'session-ok', 'session.v4.jsonl.zstd'), 'old-ok')
+    writeFileSync(
+      join(backup, 'storages', 'workspace.json'),
+      JSON.stringify({
+        unit: { name: 'workspace', version: 2 },
+        global: { defaultWorkspaceId: 'w-empty', workspaceIds: ['w-empty', 'w1'] },
+        tables: {
+          workspaces: {
+            'w-empty': { path: 'E:\\Gone', sessionIds: ['session-ghost'] },
+            w1: { path: 'D:\\Notes', sessionIds: ['session-ok', 'session-ghost'] },
+          },
+        },
+      }),
+    )
+
+    const outcome = await restoreMissingChatHistoryFromBackup(backup, home)
+    expect(outcome.sessionsCopied).toBe(0)
+    expect(outcome.workspaceSessionsAdded).toBe(1)
+    expect(outcome.workspaceChanged).toBe(true)
+    expect(readFileSync(join(home, 'sessions', '--ws--', 'session-ok', 'session.v4.jsonl.zstd'), 'utf8')).toBe('ok')
+    const ws = JSON.parse(readFileSync(join(home, 'storages', 'workspace.json'), 'utf8')) as {
+      global: { defaultWorkspaceId: string; workspaceIds: string[] }
+      tables: { workspaces: Record<string, { sessionIds: string[] }> }
+    }
+    expect(ws.tables.workspaces.w1?.sessionIds).toEqual(['session-ok'])
+    expect(ws.tables.workspaces['w-empty']).toBeUndefined()
+    expect(ws.global.workspaceIds).toEqual(['w1'])
+    expect(ws.global.defaultWorkspaceId).toBe('w1')
   })
 })

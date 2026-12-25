@@ -371,6 +371,15 @@ export class BackupRepairResultModal extends Modal {
       const s = r.sessions
       sessions.createEl('li', { text: t('backupRepair.result.sessionsDone', { checked: String(s.checked), fixed: String(s.fixed), skipped: String(s.skipped), failed: String(s.failed), broken: String(s.stillBroken) }) })
       if (s.error !== undefined && s.error !== '') sessions.createEl('li', { text: t('backupRepair.result.sessionsError', { err: s.error }), cls: 'dsh-modal-danger' })
+      if (r.historyRestore !== undefined) {
+        sessions.createEl('li', {
+          text: t('backupRepair.result.historyDone', {
+            sessions: String(r.historyRestore.sessionsCopied),
+            caches: String(r.historyRestore.cachesCopied),
+            added: String(r.historyRestore.workspaceSessionsAdded),
+          }),
+        })
+      }
     }
 
     contentEl.createEl('p', { text: t('backupRepair.result.configTitle'), cls: 'dsh-symptoms-title' })

@@ -9,8 +9,11 @@ import {
   backupManualDshData,
   backupTimestamp,
   listDshBackups,
+  resolveBackupDataDir,
+  restoreMissingChatHistoryFromBackup,
   type BackupDirInfo,
   type BackupResult,
+  type ChatHistoryRestoreOutcome,
   type ManualBackupOptions,
 } from './cleanup'
 import { refreshedEnv } from './exec-env'
@@ -614,7 +617,7 @@ async function repairSimpleConfig(rule: SimpleConfigRule, ctx: RepairContext): P
 
 /* ---- 会话修复（基于 session-repair 引擎） ---- */
 
-export type DshRepairPhase = 'backup' | 'session-check' | 'session-repair' | 'session-recheck' | 'config' | 'done'
+export type DshRepairPhase = 'backup' | 'restore' | 'session-check' | 'session-repair' | 'session-recheck' | 'config' | 'done'
 
 export interface DshRepairProgress {
   phase: DshRepairPhase
@@ -937,7 +940,9 @@ export async function repairDshConfig(opts: ConfigRepairOptions): Promise<Config
   }
 
   // ---- 备份候选（时间倒序；用于「从最近有效备份恢复」） ----
-  const preferredDir = String(opts.preferredBackupDir ?? '').trim()
+  const preferredRaw = String(opts.preferredBackupDir ?? '').trim()
+  // v3.4.2：允许传手动复制备份的外层目录（数据在 .dsh/dsh 子目录）→ 解析到实际数据根
+  const preferredDir = preferredRaw === '' ? '' : (resolveBackupDataDir(preferredRaw) ?? preferredRaw)
   const extraDirs = [...(opts.extraBackupDirs ?? [])]
   if (preferredDir !== '' && !extraDirs.some((d) => resolve(d) === resolve(preferredDir))) extraDirs.push(preferredDir)
   const allBackups = await listDshBackups(home, { extraDirs })
@@ -1767,6 +1772,8 @@ export interface BackupRepairResult {
   backupDir: string
   /** v3.2.1：本次修复指定的恢复来源备份（未指定时 undefined）。 */
   sourceBackupDir?: string
+  /** v3.4.2：从恢复来源补回的缺失聊天记录统计（未指定来源时 undefined）。 */
+  historyRestore?: ChatHistoryRestoreOutcome
   backup: BackupResult | null
   sessions: SessionRepairOutcome | null
   config: ConfigRepairSummary | null
@@ -1818,6 +1825,21 @@ export async function backupAndRepairDshData(opts: BackupAndRepairOptions): Prom
     return fail(`手动备份失败，已中止修复（未改动任何文件）：${err instanceof Error ? err.message : String(err)}`)
   }
   const backupDir = backup.backupDir
+
+  // ①b v3.4.2：从恢复来源补回缺失的聊天记录（只补缺失文件、合并 workspace 登记，不覆盖现有会话）。
+  // 这一步是「恢复备份的聊天记录」的关键：会话修复只修当前 home 里的坏文件，不会把备份里的会话搬回来。
+  let historyRestore: ChatHistoryRestoreOutcome | undefined
+  const sourceRaw = String(opts.restoreFromBackupDir ?? '').trim()
+  if (apply && sourceRaw !== '') {
+    opts.onProgress?.({ phase: 'restore' })
+    try {
+      const sourceRoot = resolveBackupDataDir(sourceRaw) ?? resolve(sourceRaw)
+      historyRestore = await restoreMissingChatHistoryFromBackup(sourceRoot, home)
+      for (const warning of historyRestore.warnings) warnings.push(warning)
+    } catch (err) {
+      warnings.push(`从备份补回聊天记录失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
 
   // ②③ 聊天记录：预检 → 修复 → 复核
   let sessions: SessionRepairOutcome
@@ -1884,6 +1906,7 @@ export async function backupAndRepairDshData(opts: BackupAndRepairOptions): Prom
     profile,
     backupDir,
     sourceBackupDir: opts.restoreFromBackupDir !== undefined && opts.restoreFromBackupDir.trim() !== '' ? resolve(opts.restoreFromBackupDir) : undefined,
+    historyRestore,
     backup,
     sessions,
     config,

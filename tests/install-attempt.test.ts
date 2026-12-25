@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 const mockState = vi.hoisted(() => ({
   repoDir: null as string | null,
@@ -211,5 +213,23 @@ describe('v3.4.1 当前实例作用域', () => {
     await p.applyConnectionModeChange('managed')
     expect(p.service.restartManaged).not.toHaveBeenCalled()
     expect(p.settings.connectionMode).toBe('managed')
+  })
+})
+
+describe('v3.4.2 自动更新/卸载的自动备份', () => {
+  const src = readFileSync(join(__dirname, '..', 'src', 'main.ts'), 'utf8')
+
+  it('卸载重装不再在内层重复自动备份（避免轮换掉重装要用的全量备份）', () => {
+    expect(src).toContain('skipBackup?: boolean')
+    expect(src).toContain('opts?.skipBackup !== true && !(await this.backupBeforeUpgrade())')
+    expect(src).toContain('forceCli: true, skipBackup: true')
+  })
+
+  it('回退到适配版本前也会先自动备份（覆盖上一份自动备份）', () => {
+    const start = src.indexOf('async fallbackToAdaptedDsh')
+    const end = src.indexOf('private reloadSelf')
+    expect(start).toBeGreaterThan(-1)
+    expect(end).toBeGreaterThan(start)
+    expect(src.slice(start, end)).toContain('await this.backupBeforeUpgrade()')
   })
 })

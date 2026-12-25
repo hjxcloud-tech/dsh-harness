@@ -1,0 +1,329 @@
+
+> dsh-obsidian-plugin@3.4.2 release:check
+> npm test && npm run lint && npm run typecheck && npm run check:review && npm run lint:review
+
+
+> dsh-obsidian-plugin@3.4.2 test
+> node node_modules/vitest/vitest.mjs run --testTimeout 30000 --pool=threads
+
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+ RUN  v2.1.9 D:/Software/Obsidian/07 coding project/dsh-obsidian
+
+ ✓ tests/i18n.test.ts (39 tests) 124ms
+stdout | tests/bridge.test.ts > bridgeScriptSource > v2.3.2/v2.4.0/v2.8.1 页面补丁真机回归：stub 执行——fetch（URL 对象/字符串/Headers）与 XHR 都补 Bearer；同源才注入
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge.test.ts > bridgeScriptSource > v2.8.2 WebSocket 行为级：真构造一个 WebSocket，断言同源 ws 追加 query token、跨源不追加（v2.8.1 回归本体）
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge.test.ts > bridgeScriptSource > v2.9.5 authorizeIndex 兼容 Fetch Request（绝对 URL）：仅 GET /?token&ob=1 直发 index
+[dsh-obsidian-bridge] apply called
+[dsh-obsidian-bridge] embed adapter: adapter active (token len 2)
+
+stdout | tests/bridge.test.ts > bridgeScriptSource > v3.1.0 DSH 0.3.0 事件级嵌入适配器（embedPatchAuthV3） > 准入事件：ob=1+token / Bearer / WS 升级 query 放行；缺凭据、错凭据、伪造 Host、匿名路由一律放回原判
+[dsh-obsidian-bridge] apply called
+[dsh-obsidian-bridge] embed adapter: v3 adapter active (token len 3)
+
+stdout | tests/bridge.test.ts > bridgeScriptSource > v3.1.0 DSH 0.3.0 事件级嵌入适配器（embedPatchAuthV3） > v3.4.2 直接调用 connection.admit 的插件路由（dsh-market）也认嵌入 Bearer：401-only 且保留 403 栅栏
+[dsh-obsidian-bridge] apply called
+[dsh-obsidian-bridge] embed adapter: v3 adapter active (token len 3)
+
+stdout | tests/bridge.test.ts > bridgeScriptSource > v3.1.0 DSH 0.3.0 事件级嵌入适配器（embedPatchAuthV3） > 请求事件：GET/HEAD 的 ob=1+token 直发渲染结果（200 且注入桥接），其余一律 next()
+[dsh-obsidian-bridge] apply called
+[dsh-obsidian-bridge] embed adapter: v3 adapter active (token len 3)
+
+stdout | tests/bridge.test.ts > bridgeScriptSource > v3.1.0 DSH 0.3.0 事件级嵌入适配器（embedPatchAuthV3） > 取 token 的时序：收集器比桥接晚就绪时，靠启动广播 entry-url 二次收集后仍装上（0.3.0 实测时序）
+[dsh-obsidian-bridge] apply called
+[dsh-obsidian-bridge] embed adapter: v3 adapter active (token len 3)
+
+stdout | tests/bridge.test.ts > bridgeScriptSource > 执行后置位桥接标记并注册 message/click 监听（最小 window/document stub）
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge.test.ts > bridgeScriptSource > v2.9.6 点击「改动文件卡片」→ 用 aria-describedby 的绝对路径转发 Obsidian（旧版只看 title/textContent，点击被吞成 DSH「第 N 轮改动」侧栏）
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge.test.ts > bridgeScriptSource > v2.9.6 回归：title 属性 / 可见文本路径 / data-review-file 三条旧来源仍照常转发
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge.test.ts > bridgeScriptSource > v2.9.6 反例：卡片里只有「已编辑 xxx.md」而无路径来源时不拦截（不能把所有按钮点击都吞掉）
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge.test.ts > bridgeScriptSource > v2.9.6 反例：aria-haspopup 控件（审查栏文件下拉，title 恰是文件路径）必须留给 DSH 开菜单
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge.test.ts > bridgeScriptSource > v2.9.6 审查栏「在侧边栏打开」按钮：从所在审查栏的 data-review-file 反查目标并转发 Obsidian
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge.test.ts > v2.6.0 面板内上传修复（B 主：Worker 消息补 token；A 兜底：__DSH_FILE_UPLOAD__ 钩子） > B：经构造包装的上传 Worker——Bearer 头 + URL token 注入，body/transfer 原样透传
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge.test.ts > v2.6.0 面板内上传修复（B 主：Worker 消息补 token；A 兜底：__DSH_FILE_UPLOAD__ 钩子） > A 兜底：iframe 无 Worker——设官方钩子，且载体确为补过 Bearer 的 fetch（绑定次序回归）
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge.test.ts > v2.6.0 面板内上传修复（B 主：Worker 消息补 token；A 兜底：__DSH_FILE_UPLOAD__ 钩子） > 顶层页（系统浏览器）零影响：不包 Worker 原型、不挂官方钩子
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge.test.ts > v2.6.0 面板内上传修复（B 主：Worker 消息补 token；A 兜底：__DSH_FILE_UPLOAD__ 钩子） > 无 ET（<0.1.2 或非桥接拉起）：A/B 段整体惰性跳过
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+ ✓ tests/node-runtime.test.ts (26 tests) 3757ms
+   ✓ 环境片段 / 路径 / 解压方案 / 文案证据 > discoverLocalNodeCandidates：真实环境能找到当前 node（纯 Node 进程下 process.execPath 也是候选） 2526ms
+ ✓ tests/updater.test.ts (57 tests) 2858ms
+   ✓ checkDshUpdates（按正式版本 tag 比较） > 无 package.json 时回退哈希比较：GitHub 有新提交 → behind 2062ms
+stdout | tests/bridge.test.ts > v2.8.0 setDraft 快路径（官方模型层写入 ⇒ 框选即出现、不抢焦点） > 三条件齐备：调用 setDraft(合并串)、**一次也不碰焦点**、ACK 带 sd=true 且 note=setdraft
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge.test.ts > v2.8.0 setDraft 快路径（官方模型层写入 ⇒ 框选即出现、不抢焦点） > 模型层写入没落到 DOM → 重读当前内容后**退回 DOM 路径**（note=setdraft-dom），不留假成功
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge-active-note.test.ts > v3.3.0 桥接宿主半：连接会话门控 + 当前笔记上下文 + 写授权 > 仅连接会话（bridge-live sessionId 命中）获得精简上下文与写授权；其它会话为空/不授权；allowWrite 关闭后撤销
+[dsh-obsidian-bridge] apply called
+[dsh-obsidian-bridge] active-note context registered (session-scoped)
+[dsh-obsidian-bridge] vault write grant registered
+
+ ✓ tests/installer.test.ts (43 tests) 6073ms
+   ✓ installDsh > 克隆失败（官方与镜像均失败）时返回原因与镜像提示 2019ms
+   ✓ installDsh > 官方源失败时自动切镜像重试并成功 2046ms
+   ✓ installDependency > Windows 下 git 缺失时执行 winget 安装 542ms
+   ✓ installDependency > pnpm 缺失时优先执行 winget 安装（不依赖 node） 438ms
+   ✓ installDependency > pnpm winget 安装失败时退回 npm 全局安装 435ms
+stdout | tests/bridge-active-note.test.ts > v3.3.0 桥接宿主半：连接会话门控 + 当前笔记上下文 + 写授权 > 心跳缺失/过期/会话不匹配时：上下文为空且不注册写根；allowWrite 缺省或笔记丢失时同样不授权
+[dsh-obsidian-bridge] apply called
+[dsh-obsidian-bridge] active-note context registered (session-scoped)
+
+stdout | tests/bridge-active-note.test.ts > v3.3.0 桥接宿主半：连接会话门控 + 当前笔记上下文 + 写授权 > sandboxPolicy 服务缺失时：有连接心跳的上下文仍可用、不抛错、不注册写根
+[dsh-obsidian-bridge] apply called
+[dsh-obsidian-bridge] active-note context registered (session-scoped)
+
+stdout | tests/bridge-active-note.test.ts > v3.3.0 桥接宿主半：连接会话门控 + 当前笔记上下文 + 写授权 > 客户端半不可用时的通配会话 *（旧版 path/dom 兼容回退）：保留旧版全局上下文与写授权
+[dsh-obsidian-bridge] apply called
+[dsh-obsidian-bridge] active-note context registered (session-scoped)
+[dsh-obsidian-bridge] vault write grant registered
+
+ ✓ tests/cleanup.test.ts (40 tests) 7331ms
+   ✓ uninstallGlobalCli > npm 全局包探测与卸载后复核都成功 → 已卸载 1998ms
+   ✓ 手动持久备份（v3.2.0：不被自动轮换/覆盖） > 全量复制保留条目（sessions/attachments/skills/profiles/storages/凭据/设置/.env/.anonymous-user-id + junction）并写受保护 manifest 541ms
+   ✓ 手动持久备份（v3.2.0：不被自动轮换/覆盖） > 同一秒重复点击生成唯一目录、绝不覆盖旧手动备份 469ms
+   ✓ 手动持久备份（v3.2.0：不被自动轮换/覆盖） > 显式 backupDir 已存在时也自动让位（不覆盖已有手动备份） 546ms
+   ✓ listDshBackups / findLatestBackup（按时间倒序，识别手动/自动/旧版） > 列出手动与自动备份并标记受保护；旧版 sessions-only 目录标记 legacy/valid=false；非自家目录忽略 470ms
+stdout | tests/bridge.test.ts > v2.8.0 setDraft 快路径（官方模型层写入 ⇒ 框选即出现、不抢焦点） > v2.8.7 框内已有用户文字：走模型层一次写入（隐式行 + 换行 + 正文），note=setdraft
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+ ✓ tests/service-endpoint.test.ts (38 tests) 2439ms
+stdout | tests/bridge.test.ts > v2.8.0 setDraft 快路径（官方模型层写入 ⇒ 框选即出现、不抢焦点） > v2.8.7 模型层把行外内容弄丢时：复核不过**不回滚**（回滚曾造成文字重复），复查两次后交 DOM 定向路径
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge-active-note.test.ts > v3.3.0 桥接宿主半：连接会话门控 + 当前笔记上下文 + 写授权 > v3.3.2 自动关联关闭（autoAssoc=false）：不保持注入；明确提到当前笔记/当前文件才按需注入一次，同一消息去重
+[dsh-obsidian-bridge] apply called
+[dsh-obsidian-bridge] active-note context registered (session-scoped)
+[dsh-obsidian-bridge] vault write grant registered
+
+stdout | tests/bridge-active-note.test.ts > v3.3.0 桥接宿主半：连接会话门控 + 当前笔记上下文 + 写授权 > v3.3.2 按需模式下选区消息（BRIDGES 行）：只由编辑指令携带路径，不重复注入当前笔记上下文
+[dsh-obsidian-bridge] apply called
+[dsh-obsidian-bridge] active-note context registered (session-scoped)
+
+stdout | tests/bridge-active-note.test.ts > v3.4.1 按会话隔离桥接运行时状态 > 同 home/profile 下两个会话的 live/active 不互相覆盖，宿主按当前会话读取
+[dsh-obsidian-bridge] apply called
+[dsh-obsidian-bridge] active-note context registered (session-scoped)
+
+stdout | tests/bridge-active-note.test.ts > v3.4.1 按会话隔离桥接运行时状态 > 宿主校验 live/active 的 vaultRoot 与文件路径，跨库 active-file 不被采用
+[dsh-obsidian-bridge] apply called
+[dsh-obsidian-bridge] active-note context registered (session-scoped)
+
+stdout | tests/bridge-active-note.test.ts > v3.4.1 按会话隔离桥接运行时状态 > 同一 sessionId 的两个本机实例按 PID 隔离；通配回退也只认可本进程 PID
+[dsh-obsidian-bridge] apply called
+[dsh-obsidian-bridge] active-note context registered (session-scoped)
+
+ ✓ tests/bridge-active-note.test.ts (11 tests) 3899ms
+   ✓ v3.3.0 桥接宿主半：连接会话门控 + 当前笔记上下文 + 写授权 > 仅连接会话（bridge-live sessionId 命中）获得精简上下文与写授权；其它会话为空/不授权；allowWrite 关闭后撤销 413ms
+   ✓ v3.3.0 桥接宿主半：连接会话门控 + 当前笔记上下文 + 写授权 > 心跳缺失/过期/会话不匹配时：上下文为空且不注册写根；allowWrite 缺省或笔记丢失时同样不授权 524ms
+   ✓ v3.3.0 桥接宿主半：连接会话门控 + 当前笔记上下文 + 写授权 > 客户端半不可用时的通配会话 *（旧版 path/dom 兼容回退）：保留旧版全局上下文与写授权 338ms
+   ✓ v3.3.0 桥接宿主半：连接会话门控 + 当前笔记上下文 + 写授权 > v3.3.2 自动关联关闭（autoAssoc=false）：不保持注入；明确提到当前笔记/当前文件才按需注入一次，同一消息去重 556ms
+   ✓ v3.3.0 桥接宿主半：连接会话门控 + 当前笔记上下文 + 写授权 > v3.3.2 按需模式下选区消息（BRIDGES 行）：只由编辑指令携带路径，不重复注入当前笔记上下文 383ms
+   ✓ v3.4.1 按会话隔离桥接运行时状态 > 同 home/profile 下两个会话的 live/active 不互相覆盖，宿主按当前会话读取 511ms
+   ✓ v3.4.1 按会话隔离桥接运行时状态 > 宿主校验 live/active 的 vaultRoot 与文件路径，跨库 active-file 不被采用 432ms
+   ✓ v3.4.1 按会话隔离桥接运行时状态 > 同一 sessionId 的两个本机实例按 PID 隔离；通配回退也只认可本进程 PID 407ms
+stdout | tests/bridge.test.ts > v2.8.0 setDraft 快路径（官方模型层写入 ⇒ 框选即出现、不抢焦点） > 焦点已在聊天框内 → 不走快路径（DOM 定向替换只换隐式行那一小段，更安全）
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge.test.ts > v2.8.0 setDraft 快路径（官方模型层写入 ⇒ 框选即出现、不抢焦点） > 官方接口不存在（客户端半未激活 / dom 模式）→ 退回 DOM 路径，行为与旧版一致
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge.test.ts > v2.8.0 setDraft 快路径（官方模型层写入 ⇒ 框选即出现、不抢焦点） > 能力上报 dsh-bridge-cap：仅当官方接口可用时向宿主申报（宿主据此撤掉焦点门控）
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge.test.ts > v3.3.8 富文本草稿保真（@ reference chip 不因框选/取消框选丢失） > 首次注入：只调 insertText([0,0))，保留 chip 与 occurrenceId，ACK inserttext，不抢焦点、不调用 setDraft
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge.test.ts > v3.3.8 富文本草稿保真（@ reference chip 不因框选/取消框选丢失） > 重新框选：原地替换隐式行（span 只到旧行尾），chip 与正文不动；取消框选逐字复原
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge.test.ts > v3.3.8 富文本草稿保真（@ reference chip 不因框选/取消框选丢失） > 重新框选：原地替换隐式行（span 只到旧行尾），chip 与正文不动；取消框选逐字复原
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge.test.ts > v3.3.8 富文本草稿保真（@ reference chip 不因框选/取消框选丢失） > 幂等：同一隐式行重复下发 / 无隐式行时空串清除 → ACK same，不调用 insertText 或 setDraft
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge.test.ts > v3.3.8 富文本草稿保真（@ reference chip 不因框选/取消框选丢失） > fail-closed：非顶部/双行/命令 chip/无读快照/无 insertText 能力 → rich-blocked，不调 setDraft、不改模型
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge.test.ts > v3.3.8 富文本草稿保真（@ reference chip 不因框选/取消框选丢失） > draftRev CAS 失败：重读最新快照后重试（首个 span 用旧 rev，第二个用新 rev），不重放旧 span
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge.test.ts > v3.3.8 富文本草稿保真（@ reference chip 不因框选/取消框选丢失） > insertText 持续返回 false：最多重试 2 次后 ACK rich-failed，不退回 setDraft / DOM 重写
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+stdout | tests/bridge.test.ts > v3.3.8 富文本草稿保真（@ reference chip 不因框选/取消框选丢失） > 写后复核失败（draft 未达 expected / occurrenceId 集合变化）：ACK rich-failed，不冒充成功、不调 setDraft
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+ ✓ tests/cert-gen.test.ts (31 tests) 1964ms
+   ✓ generateCerts（产物与证书内容） > 默认有效期为 825 天 447ms
+stdout | tests/bridge.test.ts > v3.3.8 富文本草稿保真（@ reference chip 不因框选/取消框选丢失） > 写后复核失败（draft 未达 expected / occurrenceId 集合变化）：ACK rich-failed，不冒充成功、不调 setDraft
+[dsh-bridge] keydown listener installed, kbdKeys=0: 
+
+ ✓ tests/bridge.test.ts (141 tests) 12589ms
+   ✓ bridgeScriptSource > v2.3.2 嵌入认证适配器（服务端）：包裹 requestRejection/authorizeIndex，条件化且可探测失效；.mjs 语法有效 463ms
+   ✓ bridgePluginSource > 是合法 ESM：真实 node 导入成功且导出 name/apply 444ms
+   ✓ writeBridgeFiles > 内容哈希保险：旧插件写回的旧版文件会被当前源码覆盖恢复 380ms
+   ✓ bridgeEditInjectSource（pre-step 编辑指令注入） > 单会话注入达上限 → skip/caps 并写下 storm 标记（插件侧据此提示用户） 1231ms
+   ✓ v2.8.0 setDraft 快路径（官方模型层写入 ⇒ 框选即出现、不抢焦点） > 模型层写入没落到 DOM → 重读当前内容后**退回 DOM 路径**（note=setdraft-dom），不留假成功 1517ms
+   ✓ v2.8.0 setDraft 快路径（官方模型层写入 ⇒ 框选即出现、不抢焦点） > v2.8.7 模型层把行外内容弄丢时：复核不过**不回滚**（回滚曾造成文字重复），复查两次后交 DOM 定向路径 2519ms
+   ✓ v3.3.8 富文本草稿保真（@ reference chip 不因框选/取消框选丢失） > 重新框选：原地替换隐式行（span 只到旧行尾），chip 与正文不动；取消框选逐字复原 472ms
+   ✓ v3.3.8 富文本草稿保真（@ reference chip 不因框选/取消框选丢失） > draftRev CAS 失败：重读最新快照后重试（首个 span 用旧 rev，第二个用新 rev），不重放旧 span 331ms
+   ✓ v3.3.8 富文本草稿保真（@ reference chip 不因框选/取消框选丢失） > insertText 持续返回 false：最多重试 2 次后 ACK rich-failed，不退回 setDraft / DOM 重写 329ms
+   ✓ v3.3.8 富文本草稿保真（@ reference chip 不因框选/取消框选丢失） > 写后复核失败（draft 未达 expected / occurrenceId 集合变化）：ACK rich-failed，不冒充成功、不调 setDraft 926ms
+stdout | tests/intent-current-note.test.ts > intent 20261217-current-note (baseline v1 / design v1) > AC-003 开启自动关联时连接会话只得到一行纯路径事实
+[dsh-obsidian-bridge] apply called
+[dsh-obsidian-bridge] active-note context registered (session-scoped)
+
+ ✓ tests/node-version.test.ts (18 tests) 67ms
+stdout | tests/intent-current-note.test.ts > intent 20261217-current-note (baseline v1 / design v1) > AC-004 关闭自动关联后仅显式触发按需注入且同消息去重
+[dsh-obsidian-bridge] apply called
+[dsh-obsidian-bridge] active-note context registered (session-scoped)
+[dsh-obsidian-bridge] vault write grant registered
+
+stdout | tests/intent-current-note.test.ts > intent 20261217-current-note (baseline v1 / design v1) > AC-005 当前笔记上下文只对有效心跳指向的会话生效
+[dsh-obsidian-bridge] apply called
+[dsh-obsidian-bridge] active-note context registered (session-scoped)
+
+ ✓ tests/dsh-api.test.ts (23 tests) 76ms
+stdout | tests/intent-current-note.test.ts > intent 20261217-current-note (baseline v1 / design v1) > AC-006 写授权独立于自动关联且仅授予连接会话
+[dsh-obsidian-bridge] apply called
+[dsh-obsidian-bridge] active-note context registered (session-scoped)
+[dsh-obsidian-bridge] vault write grant registered
+
+ ✓ tests/intent-current-note.test.ts (8 tests) 2470ms
+   ✓ intent 20261217-current-note (baseline v1 / design v1) > AC-003 开启自动关联时连接会话只得到一行纯路径事实 379ms
+   ✓ intent 20261217-current-note (baseline v1 / design v1) > AC-004 关闭自动关联后仅显式触发按需注入且同消息去重 768ms
+   ✓ intent 20261217-current-note (baseline v1 / design v1) > AC-005 当前笔记上下文只对有效心跳指向的会话生效 443ms
+   ✓ intent 20261217-current-note (baseline v1 / design v1) > AC-006 写授权独立于自动关联且仅授予连接会话 693ms
+ ✓ tests/service-manager.test.ts (78 tests) 14657ms
+   ✓ detectStartupCommand > 返回字符串且形态正确（PATH 探测可能命中或为空） 2455ms
+   ✓ DshServiceManager > v2.8.11：重试也 ENOENT 时不再重试（额度只有一次） 3006ms
+   ✓ DshServiceManager > autoStart=false 时用户显式 ensureOnline(true) 仍启动一次 1552ms
+   ✓ DshServiceManager > spawn 失败（error 事件）时 ensureOnline 返回带全证据的原因，并交给日志回调 2005ms
+   ✓ DshServiceManager > 子进程提前退出（非 0 退出码）时 ensureOnline 返回进程已退出 1862ms
+   ✓ restartManaged（v2.6.0 作用域重启） > 杀过受管进程后等待端口真正释放（v2.4.4 竞态纪律保留） 316ms
+   ✓ restartManaged（v2.6.0 作用域重启） > 杀过受管进程但端口仍被应答 → external（存在第二个非受管占用者） 630ms
+   ✓ 启动输出捕获（v2.3.0：token URL → 在浏览器打开） > waitPortFree：端口释放前轮询等待→true；始终占用→超时 false（修"重启服务后白屏"竞态） 1265ms
+ ✓ tests/exec-env.test.ts (31 tests) 4249ms
+   ✓ refreshedPath / refreshedEnv / hasBin > 注入选项不污染缓存：真实缓存仍按当前进程环境计算 1615ms
+   ✓ refreshedPath / refreshedEnv / hasBin > refreshedEnv 同时写 PATH 与 Path，且合并是并集（父 PATH 的每一项都在，首项顺序不变） 1542ms
+   ✓ refreshedPath / refreshedEnv / hasBin > hasBin：当前进程 PATH 上的 node 必须命中（合并不得丢父 PATH） 500ms
+   ✓ refreshedPath / refreshedEnv / hasBin > hasBin：不存在的命令返回 false 523ms
+ ✓ tests/bridge-vault-space.test.ts (3 tests) 92ms
+ ✓ tests/compat.test.ts (21 tests) 85ms
+ ✓ tests/endpoint-settings.test.ts (18 tests) 65ms
+ ✓ tests/compat-diff.test.ts (19 tests) 196ms
+ ✓ tests/install-attempt.test.ts (14 tests) 100ms
+ ↓ tests/node-runtime.e2e.test.ts (3 tests | 3 skipped)
+ ✓ tests/bridge-link.test.ts (13 tests) 3878ms
+   ✓ writeBridgeFiles 与结构化状态（v3.3.6） > Windows 真盘链接为 Junction 2507ms
+ ✓ tests/bridge-at-source.test.ts (5 tests) 79ms
+ ✓ tests/settings-migration.test.ts (18 tests) 41ms
+ ✓ tests/inject-ledger.test.ts (18 tests) 666ms
+ ✓ tests/vault-mention-search.test.ts (7 tests) 47ms
+ ✓ tests/bridge-host.test.ts (9 tests) 147ms
+ ✓ tests/active-file.test.ts (8 tests) 324ms
+ ✓ tests/detector.test.ts (15 tests) 286ms
+ ✓ tests/parent-guard.test.ts (9 tests) 5141ms
+   ✓ parent-guard 真实 Node 子进程行为（路径含空格） > watch：宿主退出后向仿 DSH 入口派发 SIGTERM，子进程退出 0，DSH_HOME 保留 940ms
+   ✓ parent-guard 真实 Node 子进程行为（路径含空格） > detach：宿主退出不退出；运行中切到 watch 后同一进程随宿主退出 1477ms
+   ✓ parent-guard 真实 Node 子进程行为（路径含空格） > watch → detach：宿主退出前切回常驻后不再触发退出 1294ms
+   ✓ parent-guard 真实 Node 子进程行为（路径含空格） > 非 DSH 入口不启用守护：同样携带环境变量，宿主退出后子进程不受影响 873ms
+ ✓ tests/session-repair.test.ts (23 tests) 13645ms
+   ✓ 运行时探测（v2.4.0） > probeZstdNode：返回版本号或 null（不抛错） 2316ms
+   ✓ 运行时探测（v2.4.0） > dshPackageDirCandidates：返回数组（去重） 2414ms
+   ✓ 运行时探测（v2.4.0） > resolveSessionRepairRuntime：成功带 node/cwd，失败带可读原因 2446ms
+   ✓ 驱动脚本：行为级（真跑子进程，不是字符串断言） > 缺 id/role 的 user/message：预检发现 → 修复 → 可读 → 幂等，且不破坏内容 2393ms
+   ✓ 驱动脚本：行为级（真跑子进程，不是字符串断言） > v0 会话不因缺 id 被误判（v0 的 data 本就没有 id/role，靠迁移链补） 616ms
+   ✓ 驱动入参与 v4 漂移修复（v2.8.6） > v4 里 role:"tool" 的 tool/result 是合法形态，不得误判为损坏 666ms
+   ✓ 驱动入参与 v4 漂移修复（v2.8.6） > 500 个长路径不再触发 spawn ENAMETOOLONG（老写法在此必挂） 1110ms
+   ✓ 驱动入参与 v4 漂移修复（v2.8.6） > v4 里退役的 kind:"plugin" 改回生产者自有 kind（含 inbox 槽位），v3 不动 1433ms
+ ✓ tests/dsh-identity.test.ts (14 tests) 449ms
+ ✓ tests/profile.test.ts (22 tests) 170ms
+ ✓ tests/bridge-toggle.test.ts (11 tests) 227ms
+ ✓ tests/bridge-link-fs-error.test.ts (2 tests) 167ms
+ ✓ tests/ui-compat.test.ts (10 tests) 262ms
+ ✓ tests/external-dsh.test.ts (6 tests) 62ms
+ ✓ tests/startup-profiler.test.ts (6 tests) 53ms
+ ✓ tests/settings-load-fresh.test.ts (5 tests) 50ms
+ ✓ tests/external-mode.test.ts (4 tests) 62ms
+ ✓ tests/dsh-home.test.ts (5 tests) 30ms
+ ✓ tests/vault-isolation.test.ts (4 tests) 81ms
+ ✓ tests/source-tag.test.ts (10 tests) 40ms
+ ✓ tests/win-exec.test.ts (5 tests) 29ms
+ ✓ tests/changelog.test.ts (4 tests) 133ms
+ ✓ tests/settings-defaults.test.ts (2 tests) 39ms
+ ✓ tests/install-progress-modal.test.ts (2 tests) 30ms
+ ✓ tests/backup-repair.test.ts (42 tests) 58744ms
+   ✓ YAML 校验驱动（真跑 DSH 自带 yaml 解析器，可用时） > basicYamlCheck 与 DSH 解析器在正常补丁上结论一致（运行时可用时） 8372ms
+   ✓ repairDshConfig：cordis.patch.yml 与桥接条目/桥接包 > 补丁损坏 + 历史有效备份 → 先归档原件再从最近有效备份恢复，并补写桥接条目 306ms
+   ✓ repairDshConfig：package.json、cordis.yml 与 profile 目录缺失 > package.json 有效但缺 dsh.profile.bundles → 只报告告警（不改写） 319ms
+   ✓ repairDshConfig：storages/workspace.json 与 sessions 一致性（只报告，不删会话/登记） > workspace.json 损坏 + 备份有效 → 恢复；无备份 → 拒绝（原文件不动、留档、会话不删） 305ms
+   ✓ repairDshConfig：真实 DSH YAML 运行时（可用时） > 默认校验器能识别 DSH 风格补丁并完成桥接补写；结果可被 DSH 解析器复验 8678ms
+   ✓ repairDshSessions（复用 session-repair 引擎：预检 → 修复 → 复核） > 全部可读 → 不修复、不建备份；checked/brokenBefore/fixed 计数正确 588ms
+   ✓ repairDshSessions（复用 session-repair 引擎：预检 → 修复 → 复核） > 发现不可读会话 → 自动先建手动持久备份 → 修复 → 复核可读；逐文件原件落在备份目录下 1949ms
+   ✓ repairDshSessions（复用 session-repair 引擎：预检 → 修复 → 复核） > apply:false 只预检：不改会话、不建备份，stillBroken 给出数量 692ms
+   ✓ backupAndRepairDshData（一键备份与修复） > 先持久备份 → 会话预检/修复/复核 → 配置修复；备份为 manual/protected 且包含修复前原件 6139ms
+   ✓ backupAndRepairDshData（一键备份与修复） > restoreFromBackupDir（v3.2.1）：结果带 sourceBackupDir，配置恢复优先用指定备份 3931ms
+   ✓ backupAndRepairDshData（一键备份与修复） > 同一秒重复点击 → 生成新的手动备份（-2），旧备份不被覆盖且仍是修复前原件 8792ms
+   ✓ backupAndRepairDshData（一键备份与修复） > apply:false → 只备份 + 只读诊断：会话与补丁都不改，ok=false 且会话 stillBroken 保留 2597ms
+   ✓ backupAndRepairDshData（一键备份与修复） > ensureBridge:false（桥接关闭）→ 仍备份/修会话/修其它配置，但不补写桥接条目与桥接包 3921ms
+   ✓ backupAndRepairDshData（一键备份与修复） > ensureBridge:false（桥接关闭）+ 补丁损坏 + 备份含桥接条目 → 恢复后摘除桥接条目、不装回桥接 4938ms
+   ✓ backupAndRepairDshData（一键备份与修复） > 配置无法恢复（补丁损坏且无备份）→ 备份成功但整体 ok=false，补丁原样保留 3342ms
+
+ Test Files  46 passed | 1 skipped (47)
+      Tests  938 passed | 3 skipped (941)
+   Start at  10:26:04
+   Duration  61.08s (transform 12.77s, setup 432ms, collect 22.86s, tests 147.97s, environment 57ms, prepare 20.88s)
+
+
+> dsh-obsidian-plugin@3.4.2 lint
+> node node_modules/eslint/bin/eslint.js .
+
+
+> dsh-obsidian-plugin@3.4.2 typecheck
+> node node_modules/typescript/bin/tsc --noEmit -p tsconfig.json
+
+
+> dsh-obsidian-plugin@3.4.2 check:review
+> node scripts/check-review-lint.mjs
+
+✓ review-style checks passed (eslint-disable pairing/description + manifest BOM/description + no static style assignment + lockfile official-registry/version)
+
+> dsh-obsidian-plugin@3.4.2 lint:review
+> node scripts/review-scan.mjs
+
+审查模拟：src/**/*.ts，文件级 disable 头已压住 2017 条（与商店侧同样不呈现）
+已定案保留的非阻断项 1 条：
+  · src/settings.ts:240  obsidianmd/settings-tab/prefer-setting-definitions
+✓ 除上述定案项外无剩余告警
+EXIT=0

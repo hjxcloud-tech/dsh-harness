@@ -1224,6 +1224,29 @@ export function bridgePluginSource(stateDir: string = ''): string {
     "  if (typeof conn.admit !== 'function') return false",
     "  if (typeof server.readResource !== 'function' || typeof server.getOrigin !== 'function') return false",
     '  embedAuthV3Done = true',
+    // 2026-12-24（v3.4.2）：事件层只覆盖 DSH 自己经 webserver 准入的 /api 与 WS 升级。
+    // 插件若在自定义路由里直接调用 connection.admit()（如 dsh-market 的每路由 refuseUnadmitted 闸），
+    // 不经过 webserver/authorize，拿不到上面的 allow，会按「无登录 Cookie」判 401。
+    // 与 0.2.x 旧分支同法补包一次 conn.admit 原型方法：仅原判 401（Host 栅栏已通过）且未 disposed、
+    // 凭据与本次 token 全等时返回同一 browserPeer；403 栅栏、503、正常 peer、无/错凭据原样返回。
+    // embedHostAccepted 也会调 conn.admit（已去掉凭据）：对可信 Host 原判 401 → 不命中 → 仍返 401，
+    // 对非法 Host 原判 403 → 不覆盖，因此 Host 闸与防伪造语义不变。
+    '  try {',
+    '    const proto = Object.getPrototypeOf(conn)',
+    "    if (proto && !proto.__dshEmbedAdmitPatched && typeof proto.admit === 'function') {",
+    '      proto.__dshEmbedAdmitPatched = true',
+    '      const origAdmitV3 = proto.admit',
+    '      proto.admit = function (req) {',
+    '        const admission = origAdmitV3.call(this, req)',
+    '        if (!admission || admission.rejection !== 401) return admission',
+    '        try {',
+    '          if (this.disposed === true) return admission',
+    '          if (embedCredentialMatch(req, token)) return { peer: this.browserPeer || peer }',
+    '        } catch (_) {}',
+    '        return admission',
+    '      }',
+    '    }',
+    '  } catch (_) {}',
     '  httpCtx.on(\'webserver/authorize\', (request, policy) => {',
     '    try {',
     // 匿名路由（/connect、静态资源等）由上游自己的匿名判定处理：桥接不插队，也不放宽 fence。

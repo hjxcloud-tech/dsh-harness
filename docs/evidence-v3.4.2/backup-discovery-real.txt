@@ -1,0 +1,5 @@
+{"roots":["C:\\Users\\Lenovo","C:\\","D:\\"],"elapsedMs":53,"count":3}
+{"name":"dsh-restore-safety-20261225","dir":"D:\\dsh-restore-safety-20261225","kind":"manual","valid":true,"protected":true,"createdAt":"2026-12-25T01:49:24.324Z"}
+{"name":"dsh-backup-20261214-1240/.dsh","dir":"D:\\dsh-backup-20261214-1240\\.dsh","kind":"manual","valid":true,"protected":true,"createdAt":"2026-12-14T04:26:25.205Z"}
+{"name":"dsh-freeze-20261113-1440/dsh","dir":"D:\\dsh-freeze-20261113-1440\\dsh","kind":"manual","valid":true,"protected":true,"createdAt":"2026-11-13T06:32:32.365Z"}
+{"real":"D:\\dsh-backup-20261214-1240","resolved":"D:\\dsh-backup-20261214-1240\\.dsh","probeOk":true,"probeDir":"D:\\dsh-backup-20261214-1240\\.dsh","usableForConfig":true,"usableForSessions":true,"entries":["sessions","profiles","storages",".credentials.yaml",".anonymous-user-id"]}

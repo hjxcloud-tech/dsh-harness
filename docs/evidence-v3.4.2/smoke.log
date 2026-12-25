@@ -1,0 +1,2 @@
+SMOKE OK: onload + onunload 通过（DSH_HOME 隔离）
+EXIT=0

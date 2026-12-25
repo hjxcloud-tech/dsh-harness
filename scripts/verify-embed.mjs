@@ -10,6 +10,8 @@
  *    - API query token 口径：0.3.0 裸 query → 401（旧 0.2.x 的 HTTP query 通道已停用），ob=1+query → 200；
  *    - WS /api/remote.mux 升级：带 query token → 101；无凭据 → 401/403；跨站无凭据 → 403；
  *    - fence 优先：伪造 Host（无凭据 / 合法 Bearer / ob=1+query / WS query token）→ 一律 403。
+ *    - 直接 connection.admit 的自定义路由（dsh-market 形态，v3.4.2）：无凭据 401、Bearer 200、
+ *      ob=1+token 200、错凭据 401、伪造 Host 403。
  * ④ plain 模式（无 browser-auth 的旧版）：适配器应静默、页面照常 200。
  *
  * 0.3.0-rc.2 实测校正（2026-12-14）：未认证 GET / 的 body 由 Remote 的登录页接管（401 HTML，
@@ -23,10 +25,12 @@ import { build } from 'esbuild'
 import { createRequire } from 'node:module'
 import { spawn } from 'node:child_process'
 import { request } from 'node:http'
-import { mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
+import { homedir } from 'node:os'
 
-import { dirname, join } from 'node:path'
+import { dirname, join, parse, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import process from 'node:process'
 import { tempDir } from './tmp-track.mjs'
 
@@ -38,6 +42,14 @@ if (!binPath || !homeArg || !['auth', 'plain'].includes(mode)) {
   process.exit(2)
 }
 const HOME = homeArg
+// 隔离护栏（v3.4.2）：本脚本会往 home/profiles/web 写桥接与探针，绝不能把真实用户主目录、
+// 真实 DSH_HOME 或盘根当隔离目录。2026-12-25 曾误传 C:\Users\Lenovo，向遗留 home 写入了探针与桥接。
+const resolvedHome = resolve(HOME)
+const protectedHomes = [resolve(homedir()), process.env.DSH_HOME ? resolve(process.env.DSH_HOME) : '']
+if (protectedHomes.includes(resolvedHome) || parse(resolvedHome).root === resolvedHome) {
+  console.error('refusing to use the user home, DSH_HOME or a drive root as the isolated home: ' + resolvedHome)
+  process.exit(2)
+}
 mkdirSync(HOME, { recursive: true })
 
 // ---- 1. 用当前插件真源写桥接（隔离 home）----
@@ -74,6 +86,54 @@ const patchText = readFileSync(join(HOME, 'profiles', 'web', 'cordis.patch.yml')
 if (!patchText.includes('dsh-obsidian-bridge/index.mjs')) {
   console.error('patch entry does not point at the packaged module')
   process.exit(3)
+}
+// 0.3.0 直接准入探针：注册一条 auth:'anonymous' 的自定义路由，由插件自己调用 connection.admit()
+// （与 dsh-market 的 refuseUnadmitted 闸相同形态）；只有桥接 V3 也包住 conn.admit 时 Bearer 才会 200。
+const probeDir = join(HOME, 'profiles', 'web', 'dsh-admit-probe')
+mkdirSync(probeDir, { recursive: true })
+writeFileSync(join(probeDir, 'package.json'), JSON.stringify({
+  name: 'dsh-admit-probe',
+  version: '0.0.0',
+  private: true,
+  type: 'module',
+  main: './index.mjs',
+}, null, 2))
+const probeSource = [
+  "export const name = 'dsh-admit-probe'",
+  'export function apply(ctx) {',
+  "  ctx.inject(['connection', 'connection.authentication', 'webServer'], (scope) => {",
+  '    scope.webServer.register({',
+  "      kind: 'exact',",
+  "      path: '/dsh-admit-probe',",
+  "      auth: 'anonymous',",
+  '      handler(request, response) {',
+  '        let status = 403',
+  '        try {',
+  "          const host = request.headers.host ?? 'localhost'",
+  '          const facts = {',
+  "            method: request.method ?? 'GET',",
+  '            headers: request.headers,',
+  '            socket: request.socket,',
+  "            url: new URL(request.url ?? '/', 'http://' + host).href,",
+  '          }',
+  '          const admission = scope.connection.admit(facts)',
+  '          status = admission !== undefined && admission.rejection === undefined && admission.peer !== undefined ? 200 : (typeof admission?.rejection === \'number\' ? admission.rejection : 403)',
+  '        } catch (error) {',
+  '          response.writeHead(500)',
+  "          response.end('probe error: ' + String(error instanceof Error ? error.message : error))",
+  '          return',
+  '        }',
+  "        response.writeHead(status, { 'content-type': 'text/plain; charset=utf-8' })",
+  "        response.end(status === 200 ? 'admitted' : 'rejected:' + String(status))",
+  '      },',
+  '    })',
+  '  })',
+  '}',
+].join('\n')
+writeFileSync(join(probeDir, 'index.mjs'), probeSource)
+const patchFile = join(HOME, 'profiles', 'web', 'cordis.patch.yml')
+if (!readFileSync(patchFile, 'utf8').includes('dsh-admit-probe')) {
+  appendFileSync(patchFile, '- insert:\n    - id: dsh-admit-probe\n      name: ' + pathToFileURL(join(probeDir, 'index.mjs')).href + '\n')
 }
 console.log(`[setup] bridge packaged (v${String(pkgManifest.version)}), embedPatchAuth present (home=${HOME})`)
 
@@ -294,6 +354,21 @@ if (mode === 'auth') {
     }
     return '403 x3'
   })
+  if (modernAuth) {
+    await check('直接 connection.admit 路由（dsh-market 形态）：无凭据 401 / Bearer 200 / ob=1+token 200 / 错凭据 401 / 伪造 Host 403', async () => {
+      const bare = await probe('GET', '/dsh-admit-probe')
+      if (bare.status !== 401) throw new Error(`no-cred: status ${String(bare.status)} body=${bare.text.slice(0, 80)}`)
+      const bearer = await probe('GET', '/dsh-admit-probe', { headers: { authorization: 'Bearer ' + token } })
+      if (bearer.status !== 200) throw new Error(`bearer: status ${String(bearer.status)} body=${bearer.text.slice(0, 80)}`)
+      const marked = await probe('GET', `/dsh-admit-probe?token=${encodeURIComponent(token)}&ob=1`)
+      if (marked.status !== 200) throw new Error(`ob=1+token: status ${String(marked.status)}`)
+      const wrong = await probe('GET', '/dsh-admit-probe', { headers: { authorization: 'Bearer wrong' } })
+      if (wrong.status !== 401) throw new Error(`wrong bearer: status ${String(wrong.status)}`)
+      const forged = await probe('GET', '/dsh-admit-probe', { headers: { authorization: 'Bearer ' + token }, host: 'evil.test' })
+      if (forged.status !== 403) throw new Error(`forged host: status ${String(forged.status)}`)
+      return '401/200/200/401/403'
+    })
+  }
 } else {
   await check('rc.2 静默：GET / → 200 且【不】含 __DSH_EMBED_TOKEN__=" 赋值', async () => {
     const r = await probe('GET', '/')

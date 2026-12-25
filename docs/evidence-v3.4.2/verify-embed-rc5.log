@@ -1,0 +1,19 @@
+[setup] bridge packaged (v2.4.0), embedPatchAuth present (home=C:\Users\Lenovo\AppData\Local\Temp\dsh-embed-rc5-342-isolated-101858)
+[boot] launch url: http://127.0.0.1:3199/?token=***
+[boot] dsh version: 0.3.0-rc.5
+[probe] unauthenticated GET / → 401 (0.3.0 Remote auth page)
+
+==== RESULTS (auth) ====
+PASS  面板：GET /?token&ob=1 → 200 + 注入 __DSH_EMBED_TOKEN__/__DSH_BOOT__（普通 + 跨站 iframe 头） — 200 x2
+PASS  浏览器路径：GET /?token（无 ob）→ 303 + Set-Cookie（原样） — 303+cookie
+PASS  ob 值不为 1 → 不得直发 200 — status 303
+PASS  未认证：GET / → 401 + 认证页（0.3.0 Remote 登录页；旧版 authentication required） — 401 + auth page (0.3.0)
+PASS  无凭据跨站 GET / → 403 forbidden（B3 红线） — 403
+PASS  API：Bearer 头 → 200 RPC 信封（普通 + 跨站头；A4） — 200 x2
+PASS  API：query token 口径（0.3.0 裸 query 401；ob=1+query 200；旧版裸 query 200） — bare=401 ob=1=200
+PASS  WS：/api/remote.mux 升级 + query token → 101（0.3.0 聊天通道） — 101
+PASS  WS：无凭证升级 → 401/403；跨站无凭证升级 → 403 — no-cred=401 cross=403
+PASS  API：无凭证 → 401 — 401
+PASS  fence 优先：伪造 Host → 无凭据 / 合法 Bearer / ob=1+query / WS query token 均 403 — 403 x3 + WS 403
+PASS  直接 connection.admit 路由（dsh-market 形态）：无凭据 401 / Bearer 200 / ob=1+token 200 / 错凭据 401 / 伪造 Host 403 — 401/200/200/401/403
+failures: 0

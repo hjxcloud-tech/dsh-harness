@@ -106,7 +106,11 @@ describe('satisfiesNodeRange：DSH engines 范围', () => {
 })
 
 describe('DSH 版本 → Node 需求（离线表）', () => {
-  it('按版本命中 engines：0.3.0-rc.4 / 0.3.0-rc.3 / 0.3.0-rc.2 / 0.2.2-rc.5 / 0.2.3-alpha.1 / 0.1.7-rc.2', () => {
+  it('按版本命中 engines：0.3.0-rc.5 / 0.3.0-rc.4 / 0.3.0-rc.3 / 0.3.0-rc.2 / 0.2.2-rc.5 / 0.2.3-alpha.1 / 0.1.7-rc.2', () => {
+    const r035 = nodeRequirementForDsh('0.3.0-rc.5')
+    expect(r035.range).toBe('^24.22.3 || >=26.13.1')
+    expect(r035.tableStale).toBe(false)
+
     const r034 = nodeRequirementForDsh('0.3.0-rc.4')
     expect(r034.range).toBe('^24.22.3 || >=26.13.1')
     expect(r034.tableStale).toBe(false)

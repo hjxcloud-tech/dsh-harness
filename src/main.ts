@@ -17,7 +17,7 @@ import { detectDshConfig, dshRepoCandidates, isDshRepo, locateDshRepoDir } from 
 import { checkCliUpdate, checkDshUpdates, checkPluginUpdate, classifyDshTarget, compareVersions, gateByRelease, getCliDshVersion, getLocalDshVersion, isKnownIncompatibleDsh, pullCliUpdate, pullDshUpdates, type UpdateCheckResult } from './updater'
 import { InstallProgressModal, UpdatingModal } from './install-progress-modal'
 import { DEFAULT_DSH_REPO_URL, ghProxyMirrorFor, installDsh, startupCommandForInstall } from './installer'
-import { backupBeforeUpgrade, backupDshData, backupManualDshData, countSessionLogs, defaultCleanupBackupDir, defaultManualBackupDir, formatBytes, listDshBackups, restoreDshData, uninstallGlobalCli, wipeDshRuntime, type BackupResult } from './cleanup'
+import { backupBeforeUpgrade, backupDshData, backupManualDshData, countSessionLogs, defaultBackupScanRoots, defaultCleanupBackupDir, defaultManualBackupDir, formatBytes, listDshBackups, restoreDshData, uninstallGlobalCli, wipeDshRuntime, type BackupResult } from './cleanup'
 import { CleanReinstallModal, CleanupResultModal } from './cleanup-modal'
 import { backupAndRepairDshData, type BackupRepairResult, type DshRepairProgress } from './backup-repair'
 import { BackupOnlyConfirmModal, BackupOnlyResultModal, BackupRepairResultModal, RepairFromBackupModal } from './backup-repair-modal'
@@ -1479,7 +1479,8 @@ export default class DshHarnessPlugin extends Plugin {
       return
     }
     const home = this.dshHomeDir()
-    void listDshBackups(home)
+    // v3.4.2：自动发现手动与自动备份（同父目录 + 用户主目录 + 各盘根的一层子目录；含手动复制的 .dsh/dsh 布局）
+    void listDshBackups(home, { scanRoots: defaultBackupScanRoots(home) })
       .then((backups) => {
         // 默认优先填最新一份手动持久备份，其次任何一份备份
         const preferred = backups.find((info) => info.kind === 'manual' || info.protected) ?? backups[0]
@@ -1544,6 +1545,8 @@ export default class DshHarnessPlugin extends Plugin {
     switch (p.phase) {
       case 'backup':
         return { text: t('backupRepair.phase.backup'), percent: 8 }
+      case 'restore':
+        return { text: t('backupRepair.phase.restore'), percent: 9 }
       case 'session-check': {
         const ratio = p.total !== undefined && p.total > 0 ? (p.current ?? 0) / p.total : 0
         return { text: t('backupRepair.phase.sessionCheck', { current, total }), percent: 10 + Math.min(20, Math.round(ratio * 20)) }
@@ -3297,6 +3300,8 @@ export default class DshHarnessPlugin extends Plugin {
       confirmText: t('view.blocked.fallbackConfirm'),
       onConfirm: async () => {
         new Notice(t('view.blocked.fallbackRunning', { v: target }), 12000)
+        // v3.4.2：回退也是换 DSH 版本（改全局 CLI），与其他更新路径一样先自动备份（自动备份只留最新一份）
+        if (!(await this.backupBeforeUpgrade())) return
         const r = await this.updateGlobalCli(target)
         if (r.ok) {
           // 回退成功后的收尾（2026-12-14）：`updateGlobalCli` 只负责装包、重启服务并刷新面板，
@@ -3490,7 +3495,7 @@ export default class DshHarnessPlugin extends Plugin {
     dir: string,
     onStep?: (step: string, percent?: number) => void,
     cliSpec?: string,
-    opts?: { forceCli?: boolean },
+    opts?: { forceCli?: boolean; skipBackup?: boolean },
   ): Promise<{ ok: boolean; message?: string }> {
     if (this.isExternalConnection()) {
       const message = t('notice.externalNoManage')
@@ -3501,7 +3506,10 @@ export default class DshHarnessPlugin extends Plugin {
     // 安装/升级前结束所有 DSH 进程（释放 koffi.node 等文件锁；全新安装时为空操作）
     await this.killAllDshProcesses()
     // 已有历史时先备份会话目录（失败即中止）
-    if (!(await this.backupBeforeUpgrade())) return { ok: false }
+    // v3.4.2：runCleanReinstall 已在更早步骤做过全量备份（并在装完后用它恢复）；
+    // 这里若再做自动备份，会按「自动备份只留最新一份」轮换掉那份正在用的备份（装完恢复落空）。
+    // → 重装流程传 skipBackup，避免自己覆盖自己的恢复来源。
+    if (opts?.skipBackup !== true && !(await this.backupBeforeUpgrade())) return { ok: false }
     const r = await installDsh(dir, {
       cloneUrl: this.settings.installUrl || DEFAULT_DSH_REPO_URL,
       onStep,
@@ -3662,7 +3670,7 @@ export default class DshHarnessPlugin extends Plugin {
         target,
         (step, pct) => modal.update(50 + (pct ?? 0) * 0.4, step),
         undefined,
-        { forceCli: true },
+        { forceCli: true, skipBackup: true },
       )
       if (!installed.ok) {
         modal.fail(installed.message)

@@ -572,7 +572,7 @@ describe('bridgeScriptSource', () => {
       // 0.3.0 的 connection 没有 authenticatedUrl（这正是 V3 分支的触发条件）；admit 仍在，桥接
       // 拿它做 Host 闸：非 loopback Host 判 403（伪造 Host / DNS rebinding），loopback 则通过到认证层
       // 返回 401（embedHostAccepted 已先拿掉 cookie/authorization，所以这里总是 401）。
-      const conn = {
+      const baseConn = {
         browserPeer: { id: 'peer', signal: { aborted: false } },
         disposed: false,
         admit: (facts: { headers?: Record<string, unknown> }): unknown => {
@@ -583,6 +583,11 @@ describe('bridgeScriptSource', () => {
           return { rejection: 401 }
         },
       }
+      // conn.admit 必须位于原型上：V3 补丁与旧分支一样包 proto.admit；也贴近真实 Cordis 服务实例。
+      const conn = Object.assign(Object.create({ admit: baseConn.admit }), {
+        browserPeer: baseConn.browserPeer,
+        disposed: baseConn.disposed,
+      })
       plugin.apply({
         inject: (deps: string[], fn: (c: unknown) => void): void => {
           if (deps.includes('connection')) fn({ connection: conn })
@@ -651,6 +656,11 @@ describe('bridgeScriptSource', () => {
       expect(p).toContain('requestRejection')
       expect(p).toContain('authorizeIndex')
       expect(p).toContain("const admission = origAdmit.call(this, req)")
+      // v3.4.2：直接调用 connection.admit() 的插件路由（dsh-market）同样认嵌入 Bearer（401-only）
+      expect(p).toContain('__dshEmbedAdmitPatched')
+      expect(p).toContain('const origAdmitV3 = proto.admit')
+      expect(p).toContain('if (!admission || admission.rejection !== 401) return admission')
+      expect(p).toContain('if (embedCredentialMatch(req, token)) return { peer: this.browserPeer || peer }')
     })
 
     it('准入事件：ob=1+token / Bearer / WS 升级 query 放行；缺凭据、错凭据、伪造 Host、匿名路由一律放回原判', async () => {
@@ -685,6 +695,23 @@ describe('bridgeScriptSource', () => {
       expect(handler({ url: new URL('http://x/connect?token=TK3'), headers: { ...trusted, authorization: 'Bearer TK3' }, method: 'GET', transport: 'http' }, 'anonymous')).toBeUndefined()
       conn.disposed = true
       expect(handler({ url: new URL('http://x/api/session/list'), headers: { ...trusted, authorization: 'Bearer TK3' }, method: 'POST', transport: 'http' }, 'required')).toBeUndefined()
+    })
+
+    it('v3.4.2 直接调用 connection.admit 的插件路由（dsh-market）也认嵌入 Bearer：401-only 且保留 403 栅栏', async () => {
+      const { conn, authorize } = await activate(() => true)
+      expect(authorize).toHaveLength(1)
+      const trusted = { host: '127.0.0.1:3081' }
+      // dsh-market 的 refuseUnadmitted 走 admissionFacts(request) → connection.admit(facts)：
+      // 只有 Host 栅栏已通过才会得到 401，桥接在此按同一 Bearer 放行并返回同一 browserPeer。
+      expect(conn.admit({ headers: { ...trusted, authorization: 'Bearer TK3' } })).toEqual({ peer: conn.browserPeer })
+      // 无凭据 / 错凭据：原判 401 原样返回（普通浏览器仍需 cookie）
+      expect(conn.admit({ headers: trusted })).toEqual({ rejection: 401 })
+      expect(conn.admit({ headers: { ...trusted, authorization: 'Bearer OTHER' } })).toEqual({ rejection: 401 })
+      // 伪造 Host + 合法 Bearer：403 栅栏优先，不得被凭据覆盖
+      expect(conn.admit({ headers: { host: 'evil.test', authorization: 'Bearer TK3' } })).toEqual({ rejection: 403 })
+      // 连接已 disposed：即使 Bearer 全等也保持 401
+      conn.disposed = true
+      expect(conn.admit({ headers: { ...trusted, authorization: 'Bearer TK3' } })).toEqual({ rejection: 401 })
     })
 
     it('请求事件：GET/HEAD 的 ob=1+token 直发渲染结果（200 且注入桥接），其余一律 next()', async () => {

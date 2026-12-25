@@ -11,6 +11,27 @@ export interface ChangelogEntry {
 
 export const PLUGIN_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.4.2',
+    items: [
+      [
+        '**修复 dsh-market 等插件在 Obsidian 面板里提示“需要先登录 DSH”**：DSH 0.3.0 的桥接也接受直接走连接服务准入检查的插件路由，同时保留 Host/来源栅栏与登录校验的 401/403 原判',
+        '**Fixed plugins such as dsh-market showing “DSH login required” inside the Obsidian panel**: on DSH 0.3.0 the bridge now also admits plugin routes that check the connection service directly, while keeping the Host/source fence and the original 401/403 decisions',
+      ],
+      [
+        '**登记 DSH 0.3.0-rc.5 实测适配**：兼容判定与检查基线更新到 0.3.0-rc.5，0.3.0 的已验证区间上界同步调整',
+        '**Registered DSH 0.3.0-rc.5 as tested**: the compatibility verdict and seam baseline now cover 0.3.0-rc.5, moving the verified upper bound for the 0.3.0 line',
+      ],
+      [
+        '**修复「从备份修复」搜不到备份、也补不回聊天记录**：自动识别数据目录旁、用户主目录与盘根的手动/自动备份（含手动复制的 .dsh/dsh 目录）；所选备份里缺失的会话文件与投影缓存会补回，workspace 登记只加不减，不覆盖现有会话',
+        '**Fixed “Repair from backup” not finding backups and not restoring chat history**: manual and automatic backups beside the data directory, in the user home and at drive roots are now detected (including hand-copied .dsh/dsh folders); missing session files and projection caches are copied back from the chosen backup and workspace registrations are merged without overwriting existing sessions',
+      ],
+      [
+        '**修复卸载重装后备份不生效**：重装流程内部的再次自动备份曾把本次重装要用的全量备份轮换掉，导致装完恢复落空；重装不再重复备份，回退到适配版本前也会先做自动备份（自动备份只留最新一份）',
+        '**Fixed backups being lost during uninstall/reinstall**: a second automatic backup inside the reinstall flow rotated away the full backup the reinstall was about to restore from; reinstall now skips that duplicate backup, and falling back to the adapted version creates an automatic backup first (automatic backups keep only the latest)',
+      ],
+    ],
+  },
+  {
     version: '3.4.1',
     items: [
       [
