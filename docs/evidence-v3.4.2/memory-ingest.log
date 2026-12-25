@@ -1,0 +1,18 @@
+Building prefix dict from the default dictionary ...
+2026-12-25 10:37:54,886 [DEBUG] jieba: Building prefix dict from the default dictionary ...
+Loading model from cache C:\Users\Lenovo\AppData\Local\Temp\jieba.cache
+2026-12-25 10:37:54,890 [DEBUG] jieba: Loading model from cache C:\Users\Lenovo\AppData\Local\Temp\jieba.cache
+Loading model cost 3.736 seconds.
+2026-12-25 10:37:58,625 [DEBUG] jieba: Loading model cost 3.736 seconds.
+Prefix dict has been built successfully.
+2026-12-25 10:37:58,625 [DEBUG] jieba: Prefix dict has been built successfully.
+2026-12-25 10:38:09,315 [INFO] core.vector_store: BM25 index built with 3081 documents
+2026-12-25 10:38:09,656 [INFO] core.vector_store: BM25 index saved to D:\Software\Obsidian\90 vector-store\memory_bm25.pkl
+
+============================================================
+  ✅ 记忆索引重建完成（memory_chunks）
+  chunks: 0 | 重建文件: 0 | 跳过: 120 | 移除: 0 | BM25: 3081
+  条目: 383 | 已废止条目: 2
+============================================================
+
+EXIT=0
