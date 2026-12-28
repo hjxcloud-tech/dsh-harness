@@ -1,0 +1,9 @@
+{
+  "release": "0.4.0-rc.1",
+  "gated": {
+    "state": "behind",
+    "remoteVersion": "0.4.0-rc.1",
+    "localVersion": "0.3.0-rc.5",
+    "prerelease": true
+  }
+}

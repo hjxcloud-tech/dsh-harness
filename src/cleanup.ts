@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- Node builtin APIs (fs/path/child_process) are fully typed by the local tsconfig; the review scanner runs without Node type declarations and flags them as any. */
 import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { copyFile, lstat, mkdir, readdir, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { existsSync, readFileSync, readdirSync, statSync, type Dirent, type Stats } from 'node:fs'
@@ -865,24 +866,66 @@ function sameWorkspacePath(a: string, b: string): boolean {
   return process.platform === 'win32' ? na.toLowerCase() === nb.toLowerCase() : na === nb
 }
 
+/** 工作区文件版本；旧夹具/旧文件没有 unit 时按 0 处理（与 v2 同形）。 */
+function workspaceFileVersion(root: Record<string, unknown>): number {
+  const unit = isPlainObject(root.unit) ? root.unit : null
+  const version = unit !== null && typeof unit.version === 'number' ? unit.version : 0
+  return Number.isFinite(version) ? version : 0
+}
+
+/** 工作区主目录：v2 读 path；v3 读 defaultEnvironmentId 指向环境的第一条目录资源。 */
+function workspaceMainPath(workspace: unknown, environments: Record<string, unknown>): string {
+  if (!isPlainObject(workspace)) return ''
+  if (typeof workspace.path === 'string' && workspace.path !== '') return workspace.path
+  const envId = typeof workspace.defaultEnvironmentId === 'string' ? workspace.defaultEnvironmentId : ''
+  const env = envId !== '' ? environments[envId] : undefined
+  if (!isPlainObject(env) || !Array.isArray(env.resources)) return ''
+  const first: unknown = env.resources[0]
+  if (!isPlainObject(first) || first.kind !== 'dir' || typeof first.path !== 'string') return ''
+  return first.path
+}
+
+/** 备份里的 v3 环境记录是否带可用的目录资源。 */
+function isValidEnvironmentRecord(env: unknown): env is Record<string, unknown> {
+  if (!isPlainObject(env) || !Array.isArray(env.resources)) return false
+  const first: unknown = env.resources[0]
+  return isPlainObject(first) && first.kind === 'dir' && typeof first.path === 'string' && first.path !== ''
+}
+
 /**
  * v3.4.2：把备份 workspace.json 的会话登记合并进当前 workspace.json（只加不减）。
  * 只登记磁盘上确实存在的会话（diskIds），避免造出指向缺失日志的幽灵条目。
+ *
+ * v3.4.3：DSH 0.4.0 把 workspace 存储域升到 v3——工作区的主目录移进
+ * `tables.environments[defaultEnvironmentId].resources`，启动时校验每个工作区都拥有
+ * 对应环境（缺一条即 `workspace domain is inconsistent` 并退出）。补回新工作区时必须
+ * 连它的环境记录一起合并；新老版本的备份交叉补回时把记录归一成目标 home 的版本形态。
  */
 function mergeWorkspaceRegistration(
   homeWs: unknown,
   backupWs: Record<string, unknown>,
   diskIds: Set<string>,
-): { value: unknown; changed: boolean; added: number } {
+): { value: unknown; changed: boolean; added: number; warnings: string[] } {
   const hadHome = isPlainObject(homeWs)
   const base: Record<string, unknown> = hadHome ? structuredClone(homeWs) : structuredClone(backupWs)
   let added = 0
+  let changed = false
+  const warnings: string[] = []
+  const baseVersion = workspaceFileVersion(base)
+  const baseV3 = baseVersion >= 3
+  const now = new Date().toISOString()
 
   const tables = isPlainObject(base.tables) ? base.tables : (base.tables = {})
   // 当前 workspace.json 缺失/无效时 base 来自备份；登记表必须从空开始重建，
   // 否则下面会把备份原条目当作「已存在」，其幽灵 sessionIds 会绕过 diskIds 过滤。
-  if (!hadHome) tables.workspaces = {}
+  if (!hadHome) {
+    tables.workspaces = {}
+    if (baseV3) tables.environments = {}
+  }
   const workspaces = isPlainObject(tables.workspaces) ? tables.workspaces : (tables.workspaces = {})
+  const environments: Record<string, unknown> = baseV3
+    ? (isPlainObject(tables.environments) ? tables.environments : (tables.environments = {}))
+    : {}
   const globals = isPlainObject(base.global) ? base.global : (base.global = {})
   if (!hadHome) {
     globals.workspaceIds = []
@@ -893,27 +936,87 @@ function mergeWorkspaceRegistration(
   const backupTables = isPlainObject(backupWs.tables) ? backupWs.tables : null
   const backupWorkspaces =
     backupTables !== null && isPlainObject(backupTables.workspaces) ? backupTables.workspaces : null
-  if (backupWorkspaces === null) return { value: base, changed: false, added: 0 }
+  const backupEnvs =
+    backupTables !== null && isPlainObject(backupTables.environments) ? backupTables.environments : {}
+  if (backupWorkspaces === null) return { value: base, changed: false, added: 0, warnings }
 
   for (const [bId, rawBw] of Object.entries(backupWorkspaces)) {
     if (!isPlainObject(rawBw)) continue
-    const bPath = typeof rawBw.path === 'string' ? rawBw.path : ''
+    const bPath = workspaceMainPath(rawBw, backupEnvs)
     const bSessions = Array.isArray(rawBw.sessionIds)
       ? rawBw.sessionIds.filter((s): s is string => typeof s === 'string' && diskIds.has(s))
       : []
 
     let targetKey = Object.keys(workspaces).find((k) => {
       const w = workspaces[k]
-      return isPlainObject(w) && typeof w.path === 'string' && bPath !== '' && sameWorkspacePath(w.path, bPath)
+      const wPath = workspaceMainPath(w, environments)
+      return wPath !== '' && bPath !== '' && sameWorkspacePath(wPath, bPath)
     })
     if (targetKey === undefined && isPlainObject(workspaces[bId])) targetKey = bId
 
     if (targetKey === undefined) {
       if (bSessions.length === 0) continue
-      workspaces[bId] = { ...structuredClone(rawBw), sessionIds: bSessions.slice() }
+      if (baseV3) {
+        // 目标 home 为 v3：新工作区必须带 defaultEnvironmentId + 对应的环境记录。
+        const bEnvId = typeof rawBw.defaultEnvironmentId === 'string' ? rawBw.defaultEnvironmentId : ''
+        const sourceEnv = bEnvId !== '' ? backupEnvs[bEnvId] : undefined
+        const rawTitle = typeof rawBw.title === 'string' ? rawBw.title : ''
+        let envId = bEnvId
+        if (bEnvId !== '' && isValidEnvironmentRecord(sourceEnv)) {
+          const envUsedByOther = Object.entries(workspaces).some(
+            ([k, w]) => k !== bId && isPlainObject(w) && w.defaultEnvironmentId === envId,
+          )
+          const existing = environments[envId]
+          const sameExisting = existing !== undefined && JSON.stringify(existing) === JSON.stringify(sourceEnv)
+          if (envUsedByOther || (existing !== undefined && !sameExisting)) envId = randomUUID()
+          const envCopy = structuredClone(sourceEnv)
+          if (existing === undefined || !sameExisting) environments[envId] = envCopy
+          workspaces[bId] = {
+            ...structuredClone(rawBw),
+            title: rawTitle,
+            defaultEnvironmentId: envId,
+            sessionIds: bSessions.slice(),
+          }
+        } else if (bPath !== '' && bEnvId === '') {
+          // 备份是 v2 记录（只有 path）：为其生成一个 v3 环境，输出保持纯 v3 形态。
+          envId = randomUUID()
+          const created = typeof rawBw.createdAt === 'string' ? rawBw.createdAt : now
+          const updated = typeof rawBw.updatedAt === 'string' ? rawBw.updatedAt : created
+          environments[envId] = {
+            resources: [{ kind: 'dir', path: bPath }],
+            createdAt: created,
+            updatedAt: updated,
+          }
+          workspaces[bId] = {
+            title: rawTitle,
+            defaultEnvironmentId: envId,
+            sessionIds: bSessions.slice(),
+            createdAt: created,
+            updatedAt: updated,
+          }
+        } else {
+          warnings.push(`备份中的工作区 ${bId} 引用的环境记录 ${bEnvId || '(空)'} 缺失或不完整，未合并该工作区及其会话登记`)
+          continue
+        }
+      } else if (bPath !== '') {
+        // 目标 home 仍是 v2：输出 v2 形态（旧 DSH / 首次启动前由 DSH 自己升 v3）。
+        const created = typeof rawBw.createdAt === 'string' ? rawBw.createdAt : now
+        const updated = typeof rawBw.updatedAt === 'string' ? rawBw.updatedAt : created
+        workspaces[bId] = {
+          path: bPath,
+          title: typeof rawBw.title === 'string' ? rawBw.title : '',
+          sessionIds: bSessions.slice(),
+          createdAt: created,
+          updatedAt: updated,
+        }
+      } else {
+        warnings.push(`备份中的工作区 ${bId} 没有可用的目录（v3 环境记录缺失或为 v2 空 path），未合并该工作区及其会话登记`)
+        continue
+      }
       if (!wsIds.includes(bId)) wsIds.push(bId)
       if (typeof globals.defaultWorkspaceId !== 'string' || globals.defaultWorkspaceId === '') globals.defaultWorkspaceId = bId
       added += bSessions.length
+      changed = true
       continue
     }
 
@@ -928,15 +1031,19 @@ function mergeWorkspaceRegistration(
       touched = true
     }
     if (touched) w.sessionIds = cur
+    if (touched) changed = true
   }
 
   // 默认工作区若指向被过滤掉的幽灵条目（或本来为空），落到第一个确实恢复出的工作区。
   if (typeof globals.defaultWorkspaceId !== 'string' || !isPlainObject(workspaces[globals.defaultWorkspaceId])) {
     const firstWorkspace = Object.keys(workspaces)[0]
-    if (firstWorkspace !== undefined) globals.defaultWorkspaceId = firstWorkspace
+    if (firstWorkspace !== undefined && globals.defaultWorkspaceId !== firstWorkspace) {
+      globals.defaultWorkspaceId = firstWorkspace
+      changed = true
+    }
   }
 
-  return { value: base, changed: added > 0, added }
+  return { value: base, changed, added, warnings }
 }
 
 /**
@@ -1001,6 +1108,7 @@ export async function restoreMissingChatHistoryFromBackup(
 
   const diskIds = collectDiskSessionIds(homeRoot)
   const merged = mergeWorkspaceRegistration(homeWs, backupWs, diskIds)
+  for (const warning of merged.warnings) out.warnings.push(warning)
   if (!merged.changed) return out
   try {
     await mkdir(dirname(homeWsPath), { recursive: true })

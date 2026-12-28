@@ -714,7 +714,13 @@ export function bridgeScriptSource(): string {
     "setTimeout(function(){if(applied())return finish(true);failClosed()},220)},60)})})}" +
     // 收口：先走定向路径（一次写入、无空态＝不再闪烁）；不成再退回整串重写
     "targeted(function(tr){if(tr==='ok'||tr==='nosep')return finish(true);fullRewrite()})}" +
-    "function fillAck(ok,sep,had,note,sd){try{window.parent.postMessage({type:'dsh-fill-ack',ok:!!ok,sep:!!sep,had:!!had,note:note||'',sd:!!sd},'*')}catch(_){}}" +
+    // 能力上报：宿主据此才敢撤掉「焦点不在聊天框就不写」的门控（见 main.ts autoSendNow）。
+    // 由消费方在本页确认官方 setDraft 已挂上后上报；v3.4.3 起 fillAck 也顺手补报一次——
+    // 冷启动时 composer 可能晚于轮询窗口才挂载，只要任意一次填充（含幂等短路）发生，
+    // 就不再让宿主停留在 DOM 焦点门控状态。
+    "function reportCap(){try{if(window.top===window.self||window.__dshCapSent===true||typeof window.__DSH_BRIDGE_SET_DRAFT__!=='function')return false;" +
+    "window.parent.postMessage({type:'dsh-bridge-cap',setDraft:true},'*');window.__dshCapSent=true;return true}catch(_){return false}}" +
+    "function fillAck(ok,sep,had,note,sd){try{reportCap()}catch(_){};try{window.parent.postMessage({type:'dsh-fill-ack',ok:!!ok,sep:!!sep,had:!!had,note:note||'',sd:!!sd},'*')}catch(_){}}" +
     // ---- v3.3.8：富文本草稿保真路径（reference chip / quote / command） ----
     // 事故：InputActions.setDraft(string) 按公开契约是“整份重建为纯文本”，会 clear 根节点并
     // 移除 ReferenceChipNode。旧 fill 读 innerText（装饰 chip 只剩 label）后再 setDraft 整份写回，
@@ -804,13 +810,14 @@ export function bridgeScriptSource(): string {
     "setTimeout(function(){checkAgain(0)},90);" +
     // 函数头已去掉整块 try（失败原因现在逐条 sdFail 上报，不再被 catch 吞成一次静默 false）
     "return true}" +
-    // 能力上报：宿主据此才敢撤掉「焦点不在聊天框就不写」的门控（见 main.ts autoSendNow）。
-    // 由**消费方**（本页面脚本，真正调用 setDraft 的一方）上报，而不是由客户端半自述，
-    // 这样宿主信的是"写入机制真的可用"。客户端半挂载晚于本脚本（要等 Cordis 起来），故轮询。
+    // 能力探测由**消费方**（本页面脚本，真正调用 setDraft 的一方）上报，而不是由客户端半自述，
+    // 这样宿主信的是"写入机制真的可用"。客户端半挂载晚于本脚本（要等 Cordis 起来），
+    // 故 v3.4.3 把首轮 30s 的 750ms 轮询延长为随后每 2s 重试（共约 4.5 分钟），并保留
+    // fillAck 内的补报作为兜底；挂上之后 reportCap 的 __dshCapSent 保证只报一次。
     "try{if(window.top!==window.self){var capN=0;var capProbe=function(){" +
-    "try{if(typeof window.__DSH_BRIDGE_SET_DRAFT__==='function'){window.__dshCapSent=true;" +
-    "try{window.parent.postMessage({type:'dsh-bridge-cap',setDraft:true},'*')}catch(_){}return}}catch(_){}" +
-    "if(capN++<40)setTimeout(capProbe,750)};capProbe()}}catch(_){}" +
+    "if(reportCap())return;" +
+    "if(capN++<40)setTimeout(capProbe,750);else if(capN<200)setTimeout(capProbe,2000)" +
+    "};capProbe()}}catch(_){}" +
     // v2.8.7：当前链的令牌。每次 fill() 都新建一个并把上一个标 dead —— 连续框选时旧链
     // （最长近 800ms 的 fullRewrite/restore 组合）会与新链同时读写同一个输入框，
     // 真机表现是隐式行叠成 2–3 条、用户文字被重复、最后看起来"卡住/一片空白"。

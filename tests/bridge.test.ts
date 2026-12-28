@@ -63,7 +63,7 @@ describe('bridgeScriptSource', () => {
     const s = bridgeScriptSource()
     // v2.8.0：ACK 追加 `sd`（本次是否走了官方模型层写入）——插件据此跳过"归还焦点"（焦点从未被碰过）
     expect(s).toContain(
-      "function fillAck(ok,sep,had,note,sd){try{window.parent.postMessage({type:'dsh-fill-ack',ok:!!ok,sep:!!sep,had:!!had,note:note||'',sd:!!sd},'*')}catch(_){}}",
+      "function fillAck(ok,sep,had,note,sd){try{reportCap()}catch(_){};try{window.parent.postMessage({type:'dsh-fill-ack',ok:!!ok,sep:!!sep,had:!!had,note:note||'',sd:!!sd},'*')}catch(_){}}",
     )
     expect(s).toContain("if(normWs(cur)===normWs(merged)){fillAck(true,(cur||'').indexOf('\\n')>=0,false,'same');return}")
     expect(s).toContain("var hadFocus=false;try{hadFocus=document.activeElement===el||el.contains(document.activeElement)}catch(_){}")
@@ -2352,6 +2352,27 @@ describe('v2.8.0 setDraft 快路径（官方模型层写入 ⇒ 框选即出现�
     const withoutApi = run({ el: makeTextarea('') })
     expect(withoutApi.win.__dshCapSent).toBeUndefined()
     expect(withoutApi.sent.filter((m) => m.type === 'dsh-bridge-cap')).toEqual([])
+  })
+
+  it('v3.4.3 冷启动兜底：客户端半晚到（轮询窗口已过）时，任意一次成功 ACK 也会补报能力', () => {
+    const el = makeTextarea('')
+    // 页面脚本加载时官方接口尚未就绪 → capProbe 定时器仍在等，但测试不等真实计时器；
+    // 直接模拟后来客户端半挂上接口，再发一次 dsh-fill-draft（此时草稿与已填内容一致 → 幂等 same）。
+    const { sent, win, listeners } = run({ el })
+    expect(win.__dshCapSent).toBeUndefined()
+    win.__DSH_BRIDGE_SET_DRAFT__ = () => true
+    listeners.message?.({ source: win.parent, data: { type: 'dsh-fill-draft', text: LINE } })
+    expect(win.__dshCapSent).toBe(true)
+    expect(sent.filter((m) => m.type === 'dsh-bridge-cap')).toEqual([expect.objectContaining({ setDraft: true })])
+    // 再填一次不得重复上报（宿主桥接状态按帧重置后可重新探测）。
+    listeners.message?.({ source: win.parent, data: { type: 'dsh-fill-draft', text: LINE } })
+    expect(sent.filter((m) => m.type === 'dsh-bridge-cap')).toHaveLength(1)
+  })
+
+  it('v3.4.3 能力探测窗口覆盖冷启动：首轮 40 次后延展到 2s 间隔（约 4.5 分钟）', () => {
+    const s = bridgeScriptSource()
+    expect(s).toContain('if(capN++<40)setTimeout(capProbe,750);else if(capN<200)setTimeout(capProbe,2000)')
+    expect(s).toContain('function reportCap(){')
   })
 
   it('源码标记：快路径插在 DOM 路径之前，三道门与 ACK 复核齐全；客户端半暴露 setDraft 能力位', () => {

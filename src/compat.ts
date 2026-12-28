@@ -38,7 +38,7 @@ import type { SeamScanResult } from './compat-diff'
 /** 已实测适配的 DSH 版本下界（含）。 */
 export const DSH_ADAPTED_MIN = '0.1.5-rc.1'
 /** 已实测适配的 DSH 版本上界（含）——高于它属「插件还没跟上」。 */
-export const DSH_ADAPTED_MAX_TESTED = '0.3.0-rc.5'
+export const DSH_ADAPTED_MAX_TESTED = '0.4.0-rc.1'
 
 /**
  * 已实测的具体版本（信息栏文案与判定共用；新增实测版本时在此登记）。
@@ -233,6 +233,15 @@ export const DSH_ADAPTED_MAX_TESTED = '0.3.0-rc.5'
  *    ② `COMPAT_BASELINE_VERSION` / `DSH_NODE_TABLE_VERIFIED_THROUGH` 同步升至 rc.5，基线文件数保持 1484，
  *       触点指纹计数不变（同批重抓）；证据见 `docs/evidence-v3.4.2/`。
  *    同日回修 v3.4.2 桥接：V3 分支补包 `conn.admit()`，覆盖直接调用连接服务准入门的插件路由（dsh-market）。
+ *  · `0.4.0-rc.1`：2026-12-28 **隔离目标版本实测 + 真实数据升级验证**（白天先以隔离目标版本与真实数据副本验证；
+ *    随后用户实际将本机升级为 0.4.0-rc.1：运行态 getVersion 与全局 manifest 均为 rc.1，真实 workspace 已迁到 v3，
+ *    插件 diag 记录 `level=tested`；隔离安装树 391 包 / 1564 js 文件，35 项中 20 same / 3 absent-both / 12 moved / 0 gone）：
+ *    ① `DSH_ADAPTED_MAX_TESTED` / `COMPAT_BASELINE_VERSION` / `DSH_NODE_TABLE_VERIFIED_THROUGH` 升至
+ *       0.4.0-rc.1，`DSH_TESTED_VERSIONS` 追加；指纹表按目标树同批重抓（moved 项逐项核对为新增包/版本变化）；
+ *    ② 修复 workspace v3 备份补回缺 environments（DSH 0.4.0 启动校验要求每个工作区拥有默认环境）、
+ *       dsh-api 网关 `{args:{...}}` 契约与 prompt 的 requestId、冷启动能力回执窗口；
+ *    ③ 验证证据见 `docs/evidence-v3.4.3/`；实际升级后另验证旧 v2 workspace 备份整包恢复与增量补回可自动到 v3。
+ *    目标为 rc.1 预发布，不承诺未发布的正式 0.4.0 或更高版本。
  */
 export const DSH_TESTED_VERSIONS: readonly string[] = [
   '0.1.5-rc.1',
@@ -251,6 +260,7 @@ export const DSH_TESTED_VERSIONS: readonly string[] = [
   '0.3.0-rc.3',
   '0.3.0-rc.4',
   '0.3.0-rc.5',
+  '0.4.0-rc.1',
 ]
 /**
  * 适配等级。

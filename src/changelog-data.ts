@@ -11,6 +11,27 @@ export interface ChangelogEntry {
 
 export const PLUGIN_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.4.3',
+    items: [
+      [
+        '**适配 DSH 0.4.0-rc.1**：实测区间的上界、兼容基线、Node 版本表和默认安装目标更新到 0.4.0-rc.1；核心桥接、认证、会话与 @ 候选继续通过隔离验证',
+        '**Adapted to DSH 0.4.0-rc.1**: the tested upper bound, compatibility baseline, Node table and default install target now cover 0.4.0-rc.1; isolated checks for the bridge, authentication, sessions and @ mentions continue to pass',
+      ],
+      [
+        '**修复升级到 DSH 0.4.0 后 workspace 恢复导致启动报错**：补回 v3 备份时同步合并新工作区的默认环境记录与目录资源，避免“工作区引用了缺失环境”使 DSH 退出；同时拒绝合并残缺的 v3 备份并给出提示',
+        '**Fixed workspace restores causing startup errors after upgrading to DSH 0.4.0**: restoring a v3 backup now merges each new workspace with its default environment record and directory resources, avoiding the missing-environment error that stopped DSH; incomplete v3 backups are refused with a warning',
+      ],
+      [
+        '**修复桥接不可用时的备用发送在 DSH 0.4.0 失效**：直连会话/发送请求按网关的 args 载荷契约发送，并为 prompt 携带 requestId',
+        '**Fixed fallback sending failing on DSH 0.4.0 when the bridge is unavailable**: direct session list/create and prompt requests now use the gateway args payload contract, and prompts carry a requestId',
+      ],
+      [
+        '**修复冷启动时“框选即出现”退化**：延长官方写入接口的能力探测时间，并在任意一次填充回执时补报，避免客户端半晚挂载后一直等待输入框焦点',
+        '**Fixed “fill on selection” degrading during cold starts**: capability probing for the official draft-writing API now runs longer and also reports on any fill acknowledgement, so a late client mount no longer leaves the host waiting for composer focus',
+      ],
+    ],
+  },
+  {
     version: '3.4.2',
     items: [
       [

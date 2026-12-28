@@ -1,0 +1,20 @@
+--- authCookie ---
+{"status":303,"hasCookie":true}
+--- rawList_argsWrapper ---
+{"status":200,"response":{"type":"server-response","rpcId":"raw-list-a","result":{"ok":true,"value":{"items":[]}}}}
+--- rawList_emptyObject ---
+{"status":200,"response":{"type":"server-response","rpcId":"raw-list-b","result":{"ok":false,"error":{"code":"gateway/internal","message":"Remote payload must contain exactly one plain-object args field","details":{}}}}}
+--- rawList_requestObject ---
+{"status":200,"response":{"type":"server-response","rpcId":"raw-list-c","result":{"ok":false,"error":{"code":"gateway/internal","message":"Remote payload must contain exactly one plain-object args field","details":{}}}}}
+--- pluginListSessions ---
+{"ok":true,"value":{"items":[]}}
+--- pluginResolveTargetSession ---
+{"ok":false,"error":"Remote payload must contain exactly one plain-object args field","code":"gateway/internal"}
+--- pluginSendMissingSession ---
+{"ok":false,"error":"Remote payload must contain exactly one plain-object args field","code":"gateway/internal"}
+--- rawPrompt_flatWithoutRequestId ---
+{"status":200,"response":{"type":"server-response","rpcId":"raw-prompt-flat","result":{"ok":false,"error":{"code":"gateway/internal","message":"Remote payload must contain exactly one plain-object args field","details":{}}}}}
+--- rawPrompt_argsMissingRequestId ---
+{"status":200,"response":{"type":"server-response","rpcId":"raw-prompt-missing","result":{"ok":false,"error":{"code":"gateway/input-invalid","message":"typert gateway: session/prompt: wire field \"request\" failed boundary validation","details":{"endpoint":"session/prompt","field":"request"}}}}}
+--- rawPrompt_argsWithRequestId ---
+{"status":200,"response":{"type":"server-response","rpcId":"raw-prompt-with-id","result":{"ok":false,"error":{"code":"session/not-found","message":"session \"session-compat-probe-nonexistent\" not found","details":{"sessionId":"session-compat-probe-nonexistent"}}}}}

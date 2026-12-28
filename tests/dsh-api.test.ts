@@ -160,6 +160,42 @@ describe('v2.3.1 端点形态自适应（点分 0.1.2- / 斜杠 0.1.3+）', () =
   })
 })
 
+describe('v3.4.3 DSH 0.4.0-rc.1 网关 args 契约', () => {
+  it('resolveTargetSession：list / create 都发送 args 包装（参数名 _request / request）', async () => {
+    const { transport, calls } = fakeTransport([
+      okResponse({ items: [] }),
+      okResponse({ sessionId: 'new-session' }),
+    ])
+    const r = await resolveTargetSession(ep, transport)
+    expect(r).toEqual({ ok: true, value: 'new-session' })
+    expect((JSON.parse(calls[0].body) as { payload: unknown }).payload).toEqual({ args: { _request: {} } })
+    expect((JSON.parse(calls[1].body) as { payload: unknown }).payload).toEqual({ args: { request: {} } })
+  })
+  it('gateway/internal 缺 args 时回退旧 list / create 平铺载荷', async () => {
+    const argsError = {
+      text: serverResponse(false, {
+        code: 'gateway/internal',
+        message: 'Remote payload must contain exactly one plain-object args field',
+      }),
+    }
+    const { transport, calls } = fakeTransport([argsError, okResponse({ items: [] }), argsError, okResponse({ sessionId: 'legacy-new' })])
+    const r = await resolveTargetSession(ep, transport)
+    expect(r).toEqual({ ok: true, value: 'legacy-new' })
+    expect(calls).toHaveLength(4)
+    expect((JSON.parse(calls[1].body) as { payload: unknown }).payload).toEqual({})
+    expect((JSON.parse(calls[3].body) as { payload: unknown }).payload).toEqual({})
+  })
+  it('非 args 类业务错误不触发回退，原样透传', async () => {
+    const { transport, calls } = fakeTransport([
+      { text: serverResponse(false, { code: 'gateway/internal', message: 'boom' }) },
+    ])
+    const r = await resolveTargetSession(ep, transport)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toBe('boom')
+    expect(calls).toHaveLength(1)
+  })
+})
+
 describe('v2.3.1 会话认证（0.1.2+ /api 也要 cookie；Node 直连不受 SameSite 限制）', () => {
   const AUTH_URL = 'http://127.0.0.1:3080/?token=abc123'
   it('401 + authUrl → token 交换 Set-Cookie → 带 cookie 重试成功', async () => {
@@ -212,15 +248,46 @@ describe('sendTextToSession', () => {
     const body = JSON.parse(calls[0].body) as {
       type: string
       method: string
-      payload: { sessionId: string; mode: string; content: { type: string; text: string }[] }
+      payload: {
+        args: {
+          request: {
+            requestId: string
+            sessionId: string
+            mode: string
+            content: { type: string; text: string }[]
+          }
+        }
+      }
     }
     expect(body.type).toBe('client-request')
     expect(body.method).toBe('session.prompt')
-    expect(body.payload).toEqual({
+    expect(body.payload.args.request).toMatchObject({
       sessionId: 's1',
       mode: 'queue',
       content: [{ type: 'text', text: '选中的文字' }],
     })
+    expect(typeof body.payload.args.request.requestId).toBe('string')
+    expect(body.payload.args.request.requestId.length).toBeGreaterThan(0)
+  })
+  it('v3.4.3 网关要求 args 包装时：prompt 回退旧平铺载荷仍携带 requestId', async () => {
+    const { transport, calls } = fakeTransport([
+      {
+        text: serverResponse(false, {
+          code: 'gateway/internal',
+          message: 'Remote payload must contain exactly one plain-object args field',
+        }),
+      },
+      { text: serverResponse(true, { accepted: true }) },
+    ])
+    const r = await sendTextToSession(ep, 's1', 'x', transport)
+    expect(r.ok).toBe(true)
+    expect(calls).toHaveLength(2)
+    const first = JSON.parse(calls[0].body) as { payload: { args: { request: { requestId: string } } } }
+    const second = JSON.parse(calls[1].body) as { payload: { requestId?: string; sessionId?: string; mode?: string } }
+    expect(typeof first.payload.args.request.requestId).toBe('string')
+    expect(second.payload.requestId).toBe(first.payload.args.request.requestId)
+    expect(second.payload.sessionId).toBe('s1')
+    expect(second.payload.mode).toBe('queue')
   })
   it('业务失败（如 session-not-found）返回错误信息', async () => {
     const { transport } = fakeTransport([

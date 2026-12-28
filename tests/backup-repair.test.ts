@@ -1078,3 +1078,98 @@ describe('backupAndRepairDshData（一键备份与修复）', () => {
     expect(existsSync(join(profileDir, 'dsh-obsidian-bridge'))).toBe(false)
   })
 })
+
+/* -------------------------------------------------------------------------- */
+/* v3.4.3：DSH 0.4.0 的 workspace 存储域 v3 校验与备份恢复                     */
+/* -------------------------------------------------------------------------- */
+
+describe('v3.4.3 repairDshConfig：workspace v3（environments）一致性', () => {
+  const ts = '2026-12-25T02:00:00.000Z'
+  function v3Workspace(opts: { w1Sessions?: string[]; includeSecond?: boolean; includeSecondEnv?: boolean } = {}): Record<string, unknown> {
+    const workspaces: Record<string, unknown> = {
+      ws1: { title: 'Notes', defaultEnvironmentId: 'env1', sessionIds: opts.w1Sessions ?? [], createdAt: ts, updatedAt: ts },
+    }
+    const environments: Record<string, unknown> = {
+      env1: { resources: [{ kind: 'dir', path: 'C:\\proj' }], createdAt: ts, updatedAt: ts },
+    }
+    const ids = ['ws1']
+    if (opts.includeSecond === true) {
+      ids.push('ws2')
+      workspaces.ws2 = { title: 'Other', defaultEnvironmentId: 'env2', sessionIds: [], createdAt: ts, updatedAt: ts }
+      if (opts.includeSecondEnv !== false) {
+        environments.env2 = { resources: [{ kind: 'dir', path: 'D:\\other' }], createdAt: ts, updatedAt: ts }
+      }
+    }
+    return {
+      unit: { name: 'workspace', version: 3 },
+      global: { initialized: true, workspaceIds: ids, archivedSessionIds: [], pinnedSessionIds: [], defaultWorkspaceId: 'ws1' },
+      tables: { workspaces, environments },
+    }
+  }
+
+  it('有效的 v3 workspace 能正常识别登记（不误报损坏）', async () => {
+    const { home } = makeConfigHome('dsh-br-ws-v3-valid-', {
+      workspace: v3Workspace({ w1Sessions: ['session-a'], includeSecond: true }),
+    })
+    addSession(home, 'session-a')
+    const summary = await repairDshConfig({ home, profile: 'web', validateYaml: ACCEPT_ALL, ensureBridge: false })
+    expect(summary.ok).toBe(true)
+    expect(itemOf(summary, 'workspace')?.status).toBe('ok')
+    expect(itemOf(summary, 'workspace')?.code).toBe('workspace-consistent')
+  })
+
+  it('v3 workspace 引用的环境缺失 → 判为损坏并拒绝改写原文件（不再当有效文件放过）', async () => {
+    const { home } = makeConfigHome('dsh-br-ws-v3-missing-env-', {
+      workspace: v3Workspace({ w1Sessions: ['session-a'], includeSecond: true, includeSecondEnv: false }),
+    })
+    addSession(home, 'session-a')
+    const before = readFileSync(join(home, 'storages', 'workspace.json'), 'utf8')
+    const summary = await repairDshConfig({ home, profile: 'web', validateYaml: ACCEPT_ALL, ensureBridge: false })
+    const ws = itemOf(summary, 'workspace')
+    expect(ws?.status).toBe('refused')
+    expect(ws?.code).toBe('workspace-corrupt-refused')
+    expect(ws?.detail).toContain('env2')
+    expect(readFileSync(join(home, 'storages', 'workspace.json'), 'utf8')).toBe(before)
+  })
+
+  it('v3 workspace 漏登记会话 + v3 备份是超集 → 从备份恢复（带环境记录）', async () => {
+    const { root, home } = makeConfigHome('dsh-br-ws-v3-restore-', {
+      workspace: v3Workspace({ w1Sessions: ['session-a'], includeSecond: true }),
+    })
+    addSession(home, 'session-a')
+    addSession(home, 'session-b')
+    const backupWs = JSON.stringify(v3Workspace({ w1Sessions: ['session-a', 'session-b'], includeSecond: true }), null, 2) + '\n'
+    const backupDir = addBackup(root, home, '.dsh-backup-manual-20261225-100000', {
+      files: { 'storages/workspace.json': backupWs },
+    })
+    const summary = await repairDshConfig({ home, profile: 'web', validateYaml: ACCEPT_ALL, archiveDir: join(root, 'archive') })
+    expect(summary.ok).toBe(true)
+    expect(itemOf(summary, 'workspace')?.status).toBe('restored')
+    expect(itemOf(summary, 'workspace')?.code).toBe('workspace-restored-from-backup')
+    expect(itemOf(summary, 'workspace')?.backupUsed).toBe(backupDir)
+    const restored = JSON.parse(readFileSync(join(home, 'storages', 'workspace.json'), 'utf8')) as {
+      tables: { workspaces: Record<string, { sessionIds: string[] }>; environments: Record<string, unknown> }
+    }
+    expect(restored.tables.workspaces.ws1?.sessionIds).toContain('session-b')
+    expect(restored.tables.environments.env2).toBeDefined()
+  })
+
+  it('v3 备份比当前少一个环境目录资源 → 不恢复旧备份（环境只增不减）', async () => {
+    const current = v3Workspace({ w1Sessions: ['session-a'], includeSecond: true })
+    const curTables = current.tables as { environments: Record<string, { resources: { kind: string; path: string }[] }> }
+    curTables.environments.env1.resources.push({ kind: 'dir', path: 'C:\\extra' })
+    const { root, home } = makeConfigHome('dsh-br-ws-v3-resources-', { workspace: current })
+    addSession(home, 'session-a')
+    addSession(home, 'session-b')
+    const older = v3Workspace({ w1Sessions: ['session-a', 'session-b'], includeSecond: true })
+    addBackup(root, home, '.dsh-backup-manual-20261225-100000', {
+      files: { 'storages/workspace.json': JSON.stringify(older, null, 2) + '\n' },
+    })
+    const before = readFileSync(join(home, 'storages', 'workspace.json'), 'utf8')
+    const summary = await repairDshConfig({ home, profile: 'web', validateYaml: ACCEPT_ALL })
+    expect(summary.ok).toBe(true)
+    expect(itemOf(summary, 'workspace')?.status).toBe('reported')
+    expect(itemOf(summary, 'workspace')?.code).toBe('workspace-unregistered-sessions')
+    expect(readFileSync(join(home, 'storages', 'workspace.json'), 'utf8')).toBe(before)
+  })
+})

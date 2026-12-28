@@ -1,0 +1,421 @@
+{
+  "startedAt": "2026-12-28T02:16:19.470Z",
+  "experiments": [
+    {
+      "label": "auto-backup-full-restore",
+      "backupPath": "C:\\Users\\Lenovo\\.dsh-backup-20261228-100734",
+      "workRoot": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-040rc1-compat-20261228-0930\\probe-auto-backup-full-restore-qxRC1i",
+      "restoredItems": [
+        {
+          "name": "sessions",
+          "files": 6
+        },
+        {
+          "name": "skills",
+          "files": 290
+        },
+        {
+          "name": "profiles",
+          "files": 15
+        },
+        {
+          "name": "storages",
+          "files": 12
+        },
+        {
+          "name": ".credentials.yaml",
+          "files": 1
+        },
+        {
+          "name": ".anonymous-user-id",
+          "files": 1
+        }
+      ],
+      "linksBefore": 4,
+      "linksRestored": 3,
+      "linksFailed": [],
+      "bridgeAfterRestore": {
+        "status": "package",
+        "installAs": "package",
+        "changed": false,
+        "reason": null,
+        "code": null
+      },
+      "isoHome": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-040rc1-compat-20261228-0930\\probe-auto-backup-full-restore-qxRC1i\\home",
+      "port": 3488,
+      "logPath": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-040rc1-compat-20261228-0930\\probe-auto-backup-full-restore-qxRC1i\\auto-backup-full-restore.boot.log",
+      "launchUrlSeen": true,
+      "exitedBeforeProbe": null,
+      "bootLogBridgeApply": true,
+      "bootLogBridgeV3Adapter": true,
+      "cookieOk": true,
+      "listStatus": 200,
+      "listOk": true,
+      "sessionCount": 6,
+      "sessionTitles": [
+        {
+          "sessionId": "session-6dd401d8-db69-4be6-8ae5-3a88c6723360",
+          "title": "检查dsh0.4.0会话格式适配性",
+          "formatStatus": "current",
+          "blank": false
+        },
+        {
+          "sessionId": "session-da9d9b36-d077-4866-8cbf-3bfb4483466a",
+          "title": "评估 PowerShell 破坏性操作防护设计",
+          "formatStatus": "current",
+          "blank": false
+        },
+        {
+          "sessionId": "session-e200dc20-ab57-4c9b-bec8-856227acc0fd",
+          "title": "起草 dsh 误删事故 Issue 报告",
+          "formatStatus": "current",
+          "blank": false
+        },
+        {
+          "sessionId": "session-84cbce1b-71eb-4266-bade-275e3bd4fa98",
+          "title": "继续 dsh-obsidian 3.4.2 任务与备份增强",
+          "formatStatus": "current",
+          "blank": false
+        },
+        {
+          "sessionId": "session-e85a8d25-0860-4aee-974c-72a7401f67be",
+          "title": "Obsidian 项目注册与配置",
+          "formatStatus": "current",
+          "blank": false
+        },
+        {
+          "sessionId": "session-c3acb62e-d225-4061-a257-458defbc02d5",
+          "title": null,
+          "formatStatus": "current",
+          "blank": true
+        }
+      ],
+      "openChecks": [
+        {
+          "sessionId": "session-6dd401d8-db69-4be6-8ae5-3a88c6723360",
+          "stateOk": true,
+          "projectionsOk": true,
+          "eventsOk": true,
+          "records": 190,
+          "errors": []
+        },
+        {
+          "sessionId": "session-da9d9b36-d077-4866-8cbf-3bfb4483466a",
+          "stateOk": true,
+          "projectionsOk": true,
+          "eventsOk": true,
+          "records": 184,
+          "errors": []
+        },
+        {
+          "sessionId": "session-e200dc20-ab57-4c9b-bec8-856227acc0fd",
+          "stateOk": true,
+          "projectionsOk": true,
+          "eventsOk": true,
+          "records": 224,
+          "errors": []
+        },
+        {
+          "sessionId": "session-84cbce1b-71eb-4266-bade-275e3bd4fa98",
+          "stateOk": true,
+          "projectionsOk": true,
+          "eventsOk": true,
+          "records": 176,
+          "errors": []
+        },
+        {
+          "sessionId": "session-e85a8d25-0860-4aee-974c-72a7401f67be",
+          "stateOk": true,
+          "projectionsOk": true,
+          "eventsOk": true,
+          "records": 199,
+          "errors": []
+        },
+        {
+          "sessionId": "session-c3acb62e-d225-4061-a257-458defbc02d5",
+          "stateOk": true,
+          "projectionsOk": true,
+          "eventsOk": true,
+          "records": 11,
+          "errors": []
+        }
+      ],
+      "workspaceAfter": {
+        "unitVersion": 3,
+        "workspaceIds": [
+          "3efb629b-2c83-473d-9614-0e9fb9a0aede",
+          "4b730d52-b36b-4a52-a558-2dad9189903e"
+        ],
+        "workspaceCount": 2,
+        "environmentCount": 2,
+        "workspaceRecordsHaveDefaultEnvironmentId": true,
+        "environmentRecordsValid": true
+      },
+      "fatalErrorLines": []
+    },
+    {
+      "label": "manual-backup-full-restore",
+      "backupPath": "C:\\Users\\Lenovo\\.dsh-backup-manual-20261225-105352",
+      "workRoot": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-040rc1-compat-20261228-0930\\probe-manual-backup-full-restore-VNf31m",
+      "restoredItems": [
+        {
+          "name": "sessions",
+          "files": 4
+        },
+        {
+          "name": "skills",
+          "files": 290
+        },
+        {
+          "name": "profiles",
+          "files": 15
+        },
+        {
+          "name": "storages",
+          "files": 10
+        },
+        {
+          "name": ".credentials.yaml",
+          "files": 1
+        },
+        {
+          "name": ".anonymous-user-id",
+          "files": 1
+        }
+      ],
+      "linksBefore": 4,
+      "linksRestored": 3,
+      "linksFailed": [],
+      "bridgeAfterRestore": {
+        "status": "package",
+        "installAs": "package",
+        "changed": false,
+        "reason": null,
+        "code": null
+      },
+      "isoHome": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-040rc1-compat-20261228-0930\\probe-manual-backup-full-restore-VNf31m\\home",
+      "port": 3489,
+      "logPath": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-040rc1-compat-20261228-0930\\probe-manual-backup-full-restore-VNf31m\\manual-backup-full-restore.boot.log",
+      "launchUrlSeen": true,
+      "exitedBeforeProbe": null,
+      "bootLogBridgeApply": true,
+      "bootLogBridgeV3Adapter": true,
+      "cookieOk": true,
+      "listStatus": 200,
+      "listOk": true,
+      "sessionCount": 4,
+      "sessionTitles": [
+        {
+          "sessionId": "session-84cbce1b-71eb-4266-bade-275e3bd4fa98",
+          "title": "继续 dsh-obsidian 3.4.2 任务与备份增强",
+          "formatStatus": "current",
+          "blank": false
+        },
+        {
+          "sessionId": "session-e200dc20-ab57-4c9b-bec8-856227acc0fd",
+          "title": "起草 dsh 误删事故 Issue 报告",
+          "formatStatus": "current",
+          "blank": false
+        },
+        {
+          "sessionId": "session-e85a8d25-0860-4aee-974c-72a7401f67be",
+          "title": "Obsidian 项目注册与配置",
+          "formatStatus": "current",
+          "blank": false
+        },
+        {
+          "sessionId": "session-c3acb62e-d225-4061-a257-458defbc02d5",
+          "title": null,
+          "formatStatus": "current",
+          "blank": true
+        }
+      ],
+      "openChecks": [
+        {
+          "sessionId": "session-84cbce1b-71eb-4266-bade-275e3bd4fa98",
+          "stateOk": true,
+          "projectionsOk": true,
+          "eventsOk": true,
+          "records": 175,
+          "errors": []
+        },
+        {
+          "sessionId": "session-e200dc20-ab57-4c9b-bec8-856227acc0fd",
+          "stateOk": true,
+          "projectionsOk": true,
+          "eventsOk": true,
+          "records": 229,
+          "errors": []
+        },
+        {
+          "sessionId": "session-e85a8d25-0860-4aee-974c-72a7401f67be",
+          "stateOk": true,
+          "projectionsOk": true,
+          "eventsOk": true,
+          "records": 199,
+          "errors": []
+        },
+        {
+          "sessionId": "session-c3acb62e-d225-4061-a257-458defbc02d5",
+          "stateOk": true,
+          "projectionsOk": true,
+          "eventsOk": true,
+          "records": 11,
+          "errors": []
+        }
+      ],
+      "workspaceAfter": {
+        "unitVersion": 3,
+        "workspaceIds": [
+          "3efb629b-2c83-473d-9614-0e9fb9a0aede",
+          "4b730d52-b36b-4a52-a558-2dad9189903e"
+        ],
+        "workspaceCount": 2,
+        "environmentCount": 2,
+        "workspaceRecordsHaveDefaultEnvironmentId": true,
+        "environmentRecordsValid": true
+      },
+      "fatalErrorLines": []
+    },
+    {
+      "label": "incremental",
+      "workRoot": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-040rc1-compat-20261228-0930\\probe-incremental-HQERbP",
+      "home": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-040rc1-compat-20261228-0930\\probe-incremental-HQERbP\\home",
+      "victim": "session-84cbce1b-71eb-4266-bade-275e3bd4fa98",
+      "victimExistedBeforeRestore": true,
+      "bridgeWrite": {
+        "status": "package",
+        "reason": null
+      },
+      "outcome": {
+        "sessionsCopied": 1,
+        "cachesCopied": 0,
+        "workspaceSessionsAdded": 1,
+        "workspaceChanged": true,
+        "warnings": []
+      },
+      "workspaceAfterRestore": {
+        "unitVersion": 3,
+        "tables": [
+          "workspaces",
+          "environments"
+        ],
+        "victimRegistered": true,
+        "environmentCount": 2,
+        "workspaceCount": 2
+      },
+      "isoHome": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-040rc1-compat-20261228-0930\\probe-incremental-HQERbP\\home",
+      "port": 3490,
+      "logPath": "C:\\Users\\Lenovo\\AppData\\Local\\Temp\\dsh-040rc1-compat-20261228-0930\\probe-incremental-HQERbP\\incremental.boot.log",
+      "launchUrlSeen": true,
+      "exitedBeforeProbe": null,
+      "bootLogBridgeApply": true,
+      "bootLogBridgeV3Adapter": true,
+      "cookieOk": true,
+      "listStatus": 200,
+      "listOk": true,
+      "sessionCount": 6,
+      "sessionTitles": [
+        {
+          "sessionId": "session-6dd401d8-db69-4be6-8ae5-3a88c6723360",
+          "title": "检查dsh0.4.0会话格式适配性",
+          "formatStatus": "current",
+          "blank": false
+        },
+        {
+          "sessionId": "session-da9d9b36-d077-4866-8cbf-3bfb4483466a",
+          "title": "评估 PowerShell 破坏性操作防护设计",
+          "formatStatus": "current",
+          "blank": false
+        },
+        {
+          "sessionId": "session-e200dc20-ab57-4c9b-bec8-856227acc0fd",
+          "title": "起草 dsh 误删事故 Issue 报告",
+          "formatStatus": "current",
+          "blank": false
+        },
+        {
+          "sessionId": "session-84cbce1b-71eb-4266-bade-275e3bd4fa98",
+          "title": "继续 dsh-obsidian 3.4.2 任务与备份增强",
+          "formatStatus": "current",
+          "blank": false
+        },
+        {
+          "sessionId": "session-e85a8d25-0860-4aee-974c-72a7401f67be",
+          "title": "Obsidian 项目注册与配置",
+          "formatStatus": "current",
+          "blank": false
+        },
+        {
+          "sessionId": "session-c3acb62e-d225-4061-a257-458defbc02d5",
+          "title": null,
+          "formatStatus": "current",
+          "blank": true
+        }
+      ],
+      "openChecks": [
+        {
+          "sessionId": "session-6dd401d8-db69-4be6-8ae5-3a88c6723360",
+          "stateOk": true,
+          "projectionsOk": true,
+          "eventsOk": true,
+          "records": 200,
+          "errors": []
+        },
+        {
+          "sessionId": "session-da9d9b36-d077-4866-8cbf-3bfb4483466a",
+          "stateOk": true,
+          "projectionsOk": true,
+          "eventsOk": true,
+          "records": 184,
+          "errors": []
+        },
+        {
+          "sessionId": "session-e200dc20-ab57-4c9b-bec8-856227acc0fd",
+          "stateOk": true,
+          "projectionsOk": true,
+          "eventsOk": true,
+          "records": 224,
+          "errors": []
+        },
+        {
+          "sessionId": "session-84cbce1b-71eb-4266-bade-275e3bd4fa98",
+          "stateOk": true,
+          "projectionsOk": true,
+          "eventsOk": true,
+          "records": 175,
+          "errors": []
+        },
+        {
+          "sessionId": "session-e85a8d25-0860-4aee-974c-72a7401f67be",
+          "stateOk": true,
+          "projectionsOk": true,
+          "eventsOk": true,
+          "records": 199,
+          "errors": []
+        },
+        {
+          "sessionId": "session-c3acb62e-d225-4061-a257-458defbc02d5",
+          "stateOk": true,
+          "projectionsOk": true,
+          "eventsOk": true,
+          "records": 11,
+          "errors": []
+        }
+      ],
+      "workspaceAfter": {
+        "unitVersion": 3,
+        "workspaceIds": [
+          "3efb629b-2c83-473d-9614-0e9fb9a0aede",
+          "4b730d52-b36b-4a52-a558-2dad9189903e"
+        ],
+        "workspaceCount": 2,
+        "environmentCount": 2,
+        "workspaceRecordsHaveDefaultEnvironmentId": true,
+        "environmentRecordsValid": true
+      },
+      "fatalErrorLines": []
+    }
+  ],
+  "completedAt": "2026-12-28T02:16:46.415Z"
+}

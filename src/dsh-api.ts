@@ -174,6 +174,14 @@ function parseRpcResult<T>(text: string): DshResult<T> {
   }
 }
 
+/**
+ * DSH 0.4.0-rc.1 的网关实测错误：`Remote payload must contain exactly one plain-object args field`。
+ * 旧版本（0.3.0-rc.5）网关同样要求 `{args:{...}}`；仅把明确的「缺 args」错误当作旧载荷回退信号。
+ */
+function legacyPayloadRejected<T>(result: DshResult<T>): boolean {
+  return !result.ok && result.code === 'gateway/internal' && /plain-object args field/i.test(result.error)
+}
+
 /** 调用一个 DSH unary RPC 方法：端点形态自适应（点分/斜杠，404 切换并缓存）+ 0.1.2+ 会话 cookie。 */
 export async function dshRequest<T>(
   endpoint: ServiceEndpoint,
@@ -256,7 +264,18 @@ export async function resolveTargetSession(
   transport: DshTransport = defaultTransport,
   authUrl = '',
 ): Promise<DshResult<string>> {
-  const list = await dshRequest<{ items: DshSessionSummary[] }>(endpoint, 'session.list', {}, transport, authUrl)
+  // DSH 的 typert 网关要求 payload 为 { args: { 参数名: 参数值 } }；session.list 的参数名是 _request。
+  // 极老版本只收平铺对象，仅在网关明确报「缺 args」时回退，避免把真实业务错误重试掩盖。
+  let list = await dshRequest<{ items: DshSessionSummary[] }>(
+    endpoint,
+    'session.list',
+    { args: { _request: {} } },
+    transport,
+    authUrl,
+  )
+  if (legacyPayloadRejected(list)) {
+    list = await dshRequest<{ items: DshSessionSummary[] }>(endpoint, 'session.list', {}, transport, authUrl)
+  }
   if (!list.ok) {
     return list
   }
@@ -264,7 +283,16 @@ export async function resolveTargetSession(
   if (existing) {
     return { ok: true, value: existing }
   }
-  const created = await dshRequest<{ sessionId: string }>(endpoint, 'session.create', {}, transport, authUrl)
+  let created = await dshRequest<{ sessionId: string }>(
+    endpoint,
+    'session.create',
+    { args: { request: {} } },
+    transport,
+    authUrl,
+  )
+  if (legacyPayloadRejected(created)) {
+    created = await dshRequest<{ sessionId: string }>(endpoint, 'session.create', {}, transport, authUrl)
+  }
   if (!created.ok) {
     return created
   }
@@ -279,17 +307,24 @@ export async function sendTextToSession(
   transport: DshTransport = defaultTransport,
   authUrl = '',
 ): Promise<DshResult<unknown>> {
-  return dshRequest(
+  // DSH 0.4.0-rc.1（与 0.3.0-rc.5 同契约）：session/prompt 的 request 必填
+  // requestId（客户端生成的幂等标识）；网关要求 payload.args.request 包装。
+  const request = {
+    requestId: newRpcId(),
+    sessionId,
+    mode: 'queue',
+    content: [{ type: 'text', text }],
+  }
+  const modern = await dshRequest(
     endpoint,
     'session.prompt',
-    {
-      sessionId,
-      mode: 'queue',
-      content: [{ type: 'text', text }],
-    },
+    { args: { request } },
     transport,
     authUrl,
   )
+  if (modern.ok || !legacyPayloadRejected(modern)) return modern
+  // 极老版本的平铺载荷回退（仍带 requestId，现代版本不受影响）。
+  return dshRequest(endpoint, 'session.prompt', request, transport, authUrl)
 }
 
 /* eslint-enable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- restore rules after the Node-API exemption for non-type-aware review scans */

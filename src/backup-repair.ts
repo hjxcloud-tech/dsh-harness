@@ -414,7 +414,9 @@ async function findValidBackupContent(
 
 interface WorkspaceSnapshot {
   workspaceIds: string[]
-  workspaces: Map<string, { path: string; sessionIds: string[] }>
+  /** 存储域版本（v3 = 工作区通过 defaultEnvironmentId 拥有环境）。 */
+  version: number
+  workspaces: Map<string, { path: string; resources: string[]; sessionIds: string[] }>
   archived: string[]
   pinned: string[]
 }
@@ -430,11 +432,39 @@ function parseWorkspaceSnapshot(content: string): { ok: true; snap: WorkspaceSna
   const tables = isRecord(root.tables) ? root.tables : null
   if (tables === null) return { ok: false, reason: '缺少 tables 字段' }
   const wsTable = isRecord(tables.workspaces) ? tables.workspaces : {}
+  const envTable = isRecord(tables.environments) ? tables.environments : {}
+  const unit = isRecord(root.unit) ? root.unit : null
+  const version = unit !== null && typeof unit.version === 'number' ? unit.version : 0
   const global = isRecord(root.global) ? root.global : {}
-  const workspaces = new Map<string, { path: string; sessionIds: string[] }>()
+  const workspaces = new Map<string, { path: string; resources: string[]; sessionIds: string[] }>()
+  const envOwners = new Map<string, string>()
   for (const [id, raw] of Object.entries(wsTable)) {
     if (!isRecord(raw)) return { ok: false, reason: `workspaces.${id} 不是对象` }
-    workspaces.set(id, { path: typeof raw.path === 'string' ? raw.path : '', sessionIds: stringArray(raw.sessionIds) })
+    let workspacePath = typeof raw.path === 'string' ? raw.path : ''
+    let resources: string[] = workspacePath !== '' ? [workspacePath] : []
+    const envId = typeof raw.defaultEnvironmentId === 'string' ? raw.defaultEnvironmentId : ''
+    if (version >= 3 || envId !== '') {
+      // DSH 0.4.0 的 workspace v3：缺 defaultEnvironmentId / 环境记录不完整都会被启动校验拒绝，
+      // 这里判为无效，避免修复流程把坏文件当「有效」或拿它做恢复候选。
+      if (envId === '') return { ok: false, reason: `workspaces.${id} 缺少 defaultEnvironmentId` }
+      const owner = envOwners.get(envId)
+      if (owner !== undefined) return { ok: false, reason: `环境 ${envId} 同时被工作区 ${owner} 与 ${id} 引用` }
+      envOwners.set(envId, id)
+      const env = envTable[envId]
+      if (!isRecord(env)) return { ok: false, reason: `workspaces.${id} 引用的环境 ${envId} 不存在` }
+      const envResources = Array.isArray(env.resources) ? env.resources : []
+      const dirs: string[] = []
+      for (const resource of envResources) {
+        if (!isRecord(resource) || resource.kind !== 'dir' || typeof resource.path !== 'string' || resource.path === '') {
+          return { ok: false, reason: `环境 ${envId} 的 resources 不是有效的目录列表` }
+        }
+        dirs.push(resource.path)
+      }
+      if (dirs.length === 0) return { ok: false, reason: `环境 ${envId} 没有目录资源` }
+      resources = dirs
+      workspacePath = dirs[0] ?? ''
+    }
+    workspaces.set(id, { path: workspacePath, resources, sessionIds: stringArray(raw.sessionIds) })
   }
   const workspaceIds = stringArray(global.workspaceIds)
   for (const id of workspaces.keys()) if (!workspaceIds.includes(id)) workspaceIds.push(id)
@@ -442,6 +472,7 @@ function parseWorkspaceSnapshot(content: string): { ok: true; snap: WorkspaceSna
     ok: true,
     snap: {
       workspaceIds,
+      version,
       workspaces,
       archived: stringArray(global.archivedSessionIds),
       pinned: stringArray(global.pinnedSessionIds),
@@ -511,6 +542,8 @@ function workspaceCovers(current: WorkspaceSnapshot, candidate: WorkspaceSnapsho
     const cand = candidate.workspaces.get(wsId)
     if (cand === undefined) return false
     if (cur.path !== '' && cand.path !== '' && cur.path !== cand.path) return false
+    // v3 的多个目录资源都属于工作区环境；只增不减也意味着不能拿缺少当前目录的旧备份覆盖。
+    for (const resource of cur.resources) if (!cand.resources.includes(resource)) return false
     for (const id of cur.sessionIds) if (!cand.sessionIds.includes(id)) return false
   }
   for (const id of current.archived) if (!candidate.archived.includes(id)) return false

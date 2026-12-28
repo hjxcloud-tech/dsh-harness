@@ -106,7 +106,11 @@ describe('satisfiesNodeRange：DSH engines 范围', () => {
 })
 
 describe('DSH 版本 → Node 需求（离线表）', () => {
-  it('按版本命中 engines：0.3.0-rc.5 / 0.3.0-rc.4 / 0.3.0-rc.3 / 0.3.0-rc.2 / 0.2.2-rc.5 / 0.2.3-alpha.1 / 0.1.7-rc.2', () => {
+  it('按版本命中 engines：0.4.0-rc.1 / 0.3.0-rc.5 / 0.3.0-rc.4 / 0.3.0-rc.3 / 0.3.0-rc.2 / 0.2.2-rc.5 / 0.2.3-alpha.1 / 0.1.7-rc.2', () => {
+    const r040 = nodeRequirementForDsh('0.4.0-rc.1')
+    expect(r040.range).toBe('^24.22.3 || >=26.13.1')
+    expect(r040.tableStale).toBe(false)
+
     const r035 = nodeRequirementForDsh('0.3.0-rc.5')
     expect(r035.range).toBe('^24.22.3 || >=26.13.1')
     expect(r035.tableStale).toBe(false)
@@ -136,7 +140,7 @@ describe('DSH 版本 → Node 需求（离线表）', () => {
 
   it('高于核验版本标记 tableStale；显式 engines 覆盖；空版本走默认', () => {
     expect(nodeRequirementForDsh(DSH_NODE_TABLE_VERIFIED_THROUGH).tableStale).toBe(false)
-    expect(nodeRequirementForDsh('0.3.1').tableStale).toBe(true)
+    expect(nodeRequirementForDsh('0.4.0').tableStale).toBe(true)
     expect(nodeRequirementForDsh('0.4.0').range).toBe('^24.22.3 || >=26.13.1')
     const override = nodeRequirementForDsh('0.3.0-rc.2', { engines: '>=28.0.0' })
     expect(override.range).toBe('>=28.0.0')

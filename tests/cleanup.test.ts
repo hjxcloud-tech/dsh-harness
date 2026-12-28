@@ -772,3 +772,257 @@ describe('v3.4.2 从备份补回缺失聊天记录', () => {
     expect(ws.global.defaultWorkspaceId).toBe('w1')
   })
 })
+
+describe('v3.4.3 workspace v3 环境记录合并（DSH 0.4.0）', () => {
+  const timestamp = '2026-12-25T02:00:00.000Z'
+  function v3Fixture(
+    workspaces: Record<string, { title: string; defaultEnvironmentId: string; sessionIds: string[] }>,
+    environments: Record<string, string[]>,
+  ): Record<string, unknown> {
+    const wsIds = Object.keys(workspaces)
+    return {
+      unit: { name: 'workspace', version: 3 },
+      global: {
+        initialized: true,
+        workspaceIds: wsIds,
+        archivedSessionIds: [],
+        pinnedSessionIds: [],
+        defaultWorkspaceId: wsIds[0],
+      },
+      tables: {
+        workspaces: Object.fromEntries(
+          Object.entries(workspaces).map(([id, w]) => [
+            id,
+            { ...w, createdAt: timestamp, updatedAt: timestamp },
+          ]),
+        ),
+        environments: Object.fromEntries(
+          Object.entries(environments).map(([id, dirs]) => [
+            id,
+            { resources: dirs.map((path) => ({ kind: 'dir', path })), createdAt: timestamp, updatedAt: timestamp },
+          ]),
+        ),
+      },
+    }
+  }
+
+  it('补回新工作区时一并合并它引用的 v3 环境记录，重复执行保持幂等', async () => {
+    const root = tempDir('dsh-history-restore-v3-')
+    const home = join(root, '.dsh')
+    const backup = join(root, 'dsh-backup-v3', '.dsh')
+    for (const [base, ids] of [
+      [home, ['session-live']],
+      [backup, ['session-live', 'session-old', 'session-other']],
+    ] as [string, string[]][]) {
+      mkdirSync(join(base, 'storages'), { recursive: true })
+      for (const id of ids) {
+        mkdirSync(join(base, 'sessions', '--proj--', id), { recursive: true })
+        writeFileSync(join(base, 'sessions', '--proj--', id, 'session.v4.jsonl.zstd'), `${base}:${id}`)
+      }
+    }
+    writeFileSync(
+      join(home, 'storages', 'workspace.json'),
+      JSON.stringify(
+        v3Fixture(
+          { w1: { title: 'Notes', defaultEnvironmentId: 'e1', sessionIds: ['session-live'] } },
+          { e1: ['D:\\Notes'] },
+        ),
+        null,
+        2,
+      ),
+    )
+    writeFileSync(
+      join(backup, 'storages', 'workspace.json'),
+      JSON.stringify(
+        v3Fixture(
+          {
+            w1: { title: 'Notes', defaultEnvironmentId: 'e1', sessionIds: ['session-live', 'session-old', 'session-ghost'] },
+            w2: { title: 'Other', defaultEnvironmentId: 'e2', sessionIds: ['session-other'] },
+          },
+          { e1: ['D:\\Notes'], e2: ['E:\\Other'] },
+        ),
+        null,
+        2,
+      ),
+    )
+
+    const outcome = await restoreMissingChatHistoryFromBackup(backup, home)
+    expect(outcome.workspaceChanged).toBe(true)
+    expect(outcome.workspaceSessionsAdded).toBe(2)
+    expect(outcome.sessionsCopied).toBe(2)
+    const ws = JSON.parse(readFileSync(join(home, 'storages', 'workspace.json'), 'utf8')) as {
+      unit: { version: number }
+      global: { workspaceIds: string[]; defaultWorkspaceId: string }
+      tables: {
+        workspaces: Record<string, { defaultEnvironmentId: string; sessionIds: string[] }>
+        environments: Record<string, { resources: { kind: string; path: string }[] }>
+      }
+    }
+    expect(ws.unit.version).toBe(3)
+    expect(ws.tables.workspaces.w1?.defaultEnvironmentId).toBe('e1')
+    expect(ws.tables.workspaces.w1?.sessionIds).toEqual(['session-live', 'session-old'])
+    expect(ws.tables.workspaces.w2?.defaultEnvironmentId).toBe('e2')
+    expect(ws.tables.workspaces.w2?.sessionIds).toEqual(['session-other'])
+    expect(ws.tables.environments.e2?.resources).toEqual([{ kind: 'dir', path: 'E:\\Other' }])
+    expect(ws.global.workspaceIds).toEqual(['w1', 'w2'])
+    expect(ws.global.defaultWorkspaceId).toBe('w1')
+
+    const again = await restoreMissingChatHistoryFromBackup(backup, home)
+    expect(again.workspaceChanged).toBe(false)
+    expect(again.workspaceSessionsAdded).toBe(0)
+    expect(again.sessionsCopied).toBe(0)
+  })
+
+  it('备份的 v3 工作区引用的环境记录缺失时不合并该工作区，只给警告不写出坏引用', async () => {
+    const root = tempDir('dsh-history-restore-v3-missing-env-')
+    const home = join(root, '.dsh')
+    const backup = join(root, 'dsh-backup-v3-bad', '.dsh')
+    for (const [base, ids] of [
+      [home, ['session-live']],
+      [backup, ['session-live', 'session-old']],
+    ] as [string, string[]][]) {
+      mkdirSync(join(base, 'storages'), { recursive: true })
+      for (const id of ids) {
+        mkdirSync(join(base, 'sessions', '--proj--', id), { recursive: true })
+        writeFileSync(join(base, 'sessions', '--proj--', id, 'session.v4.jsonl.zstd'), 'probe')
+      }
+    }
+    writeFileSync(
+      join(home, 'storages', 'workspace.json'),
+      JSON.stringify(
+        v3Fixture(
+          { w1: { title: 'Notes', defaultEnvironmentId: 'e1', sessionIds: ['session-live'] } },
+          { e1: ['D:\\Notes'] },
+        ),
+      ),
+    )
+    writeFileSync(
+      join(backup, 'storages', 'workspace.json'),
+      JSON.stringify(
+        v3Fixture(
+          {
+            w1: { title: 'Notes', defaultEnvironmentId: 'e1', sessionIds: ['session-live'] },
+            w2: { title: 'Broken', defaultEnvironmentId: 'e-missing', sessionIds: ['session-old'] },
+          },
+          { e1: ['D:\\Notes'] },
+        ),
+      ),
+    )
+
+    const outcome = await restoreMissingChatHistoryFromBackup(backup, home)
+    expect(outcome.workspaceChanged).toBe(false)
+    expect(outcome.workspaceSessionsAdded).toBe(0)
+    expect(outcome.warnings.join('\n')).toContain('e-missing')
+    const ws = JSON.parse(readFileSync(join(home, 'storages', 'workspace.json'), 'utf8')) as {
+      global: { workspaceIds: string[] }
+      tables: { workspaces: Record<string, unknown> }
+    }
+    expect(ws.tables.workspaces.w2).toBeUndefined()
+    expect(ws.global.workspaceIds).toEqual(['w1'])
+  })
+
+  it('v2 备份补进 v3 home：转换工作区为 v3 记录并创建它自己的环境', async () => {
+    const root = tempDir('dsh-history-restore-v2-into-v3-')
+    const home = join(root, '.dsh')
+    const backup = join(root, 'dsh-backup-v2', '.dsh')
+    for (const [base, ids] of [
+      [home, ['session-live']],
+      [backup, ['session-live', 'session-old']],
+    ] as [string, string[]][]) {
+      mkdirSync(join(base, 'storages'), { recursive: true })
+      for (const id of ids) {
+        mkdirSync(join(base, 'sessions', '--proj--', id), { recursive: true })
+        writeFileSync(join(base, 'sessions', '--proj--', id, 'session.v4.jsonl.zstd'), 'probe')
+      }
+    }
+    writeFileSync(
+      join(home, 'storages', 'workspace.json'),
+      JSON.stringify(
+        v3Fixture(
+          { w1: { title: 'Notes', defaultEnvironmentId: 'e1', sessionIds: ['session-live'] } },
+          { e1: ['D:\\Notes'] },
+        ),
+      ),
+    )
+    writeFileSync(
+      join(backup, 'storages', 'workspace.json'),
+      JSON.stringify({
+        unit: { name: 'workspace', version: 2 },
+        global: { initialized: true, workspaceIds: ['w2'], defaultWorkspaceId: 'w2' },
+        tables: {
+          workspaces: {
+            w2: { path: 'E:\\Legacy', title: 'Legacy', sessionIds: ['session-old'], createdAt: timestamp, updatedAt: timestamp },
+          },
+        },
+      }),
+    )
+
+    const outcome = await restoreMissingChatHistoryFromBackup(backup, home)
+    expect(outcome.workspaceChanged).toBe(true)
+    expect(outcome.workspaceSessionsAdded).toBe(1)
+    const ws = JSON.parse(readFileSync(join(home, 'storages', 'workspace.json'), 'utf8')) as {
+      unit: { version: number }
+      tables: {
+        workspaces: Record<string, Record<string, unknown>>
+        environments: Record<string, { resources: { kind: string; path: string }[] }>
+      }
+    }
+    expect(ws.unit.version).toBe(3)
+    const w2 = ws.tables.workspaces.w2
+    expect(w2?.path).toBeUndefined()
+    expect(w2?.title).toBe('Legacy')
+    expect(w2?.sessionIds).toEqual(['session-old'])
+    const envId = w2?.defaultEnvironmentId as string
+    expect(typeof envId).toBe('string')
+    expect(ws.tables.environments[envId]?.resources).toEqual([{ kind: 'dir', path: 'E:\\Legacy' }])
+  })
+
+  it('v3 备份补进 v2 home：工作区按 path 归一为 v2 记录，环境 id 不会写进旧版本文件', async () => {
+    const root = tempDir('dsh-history-restore-v3-into-v2-')
+    const home = join(root, '.dsh')
+    const backup = join(root, 'dsh-backup-v3', '.dsh')
+    for (const [base, ids] of [
+      [home, ['session-live']],
+      [backup, ['session-live', 'session-old']],
+    ] as [string, string[]][]) {
+      mkdirSync(join(base, 'storages'), { recursive: true })
+      for (const id of ids) {
+        mkdirSync(join(base, 'sessions', '--proj--', id), { recursive: true })
+        writeFileSync(join(base, 'sessions', '--proj--', id, 'session.v4.jsonl.zstd'), 'probe')
+      }
+    }
+    writeFileSync(
+      join(home, 'storages', 'workspace.json'),
+      JSON.stringify({
+        unit: { name: 'workspace', version: 2 },
+        global: { initialized: true, workspaceIds: ['w1'], defaultWorkspaceId: 'w1' },
+        tables: { workspaces: { w1: { path: 'D:\\Notes', title: 'Notes', sessionIds: ['session-live'], createdAt: timestamp, updatedAt: timestamp } } },
+      }),
+    )
+    writeFileSync(
+      join(backup, 'storages', 'workspace.json'),
+      JSON.stringify(
+        v3Fixture(
+          {
+            w1: { title: 'Notes', defaultEnvironmentId: 'e1', sessionIds: ['session-live'] },
+            w2: { title: 'Newer', defaultEnvironmentId: 'e2', sessionIds: ['session-old'] },
+          },
+          { e1: ['D:\\Notes'], e2: ['E:\\Newer'] },
+        ),
+      ),
+    )
+
+    const outcome = await restoreMissingChatHistoryFromBackup(backup, home)
+    expect(outcome.workspaceChanged).toBe(true)
+    expect(outcome.workspaceSessionsAdded).toBe(1)
+    const ws = JSON.parse(readFileSync(join(home, 'storages', 'workspace.json'), 'utf8')) as {
+      unit: { version: number }
+      tables: { workspaces: Record<string, Record<string, unknown>>; environments?: unknown }
+    }
+    expect(ws.unit.version).toBe(2)
+    expect(ws.tables.environments).toBeUndefined()
+    expect(ws.tables.workspaces.w2?.path).toBe('E:\\Newer')
+    expect(ws.tables.workspaces.w2?.defaultEnvironmentId).toBeUndefined()
+    expect(ws.tables.workspaces.w2?.sessionIds).toEqual(['session-old'])
+  })
+})
