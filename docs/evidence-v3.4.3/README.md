@@ -20,9 +20,10 @@
 | `build.log`、`smoke.log` | 构建与 smoke 输出 |
 | `release-gate-040rc1.json` | 官方 GitHub release 列表取到 `0.4.0-rc.1`；插件 `gateByRelease` 对本地 rc.5 返回 `behind→0.4.0-rc.1`（不会被发布节奏门禁压制） |
 | `actual-upgrade-and-backup-adaptation.md`、`backup-v3-autoadaptation-result.json` | 用户实际升级后运行态为 0.4.0-rc.1/workspace v3/level=tested；旧自动备份（6 会话）与旧手动备份（4 会话）整包恢复到隔离 rc.1、旧备份补回当前 v3 home 副本均自动适配成功 |
+| `release-3.4.3.md`、`actions-run-52209731834.json`、`github-release-3.4.3.json`、`release-assets-verify.json` | v3.4.3 发布闭环：commit 166c75d / tag 3.4.3 / Actions run 52209731834 success / Release 500258819 非 draft/prerelease / 三资产核验（styles 按 LF 归一一致） |
 
 ## 本机边界
 
-- 实现与隔离验证阶段，真实 `C:\Users\Lenovo\.dsh`、运行进程（0.3.0-rc.5）与全局 CLI 未修改；随后用户已实际升级本机到 `0.4.0-rc.1`，真实 workspace 为 v3（见 `actual-upgrade-and-backup-adaptation.md`）。本会话未提交/推送/发布。
+- 实现与隔离验证阶段，真实 `C:\Users\Lenovo\.dsh`、运行进程（0.3.0-rc.5）与全局 CLI 未修改；随后用户已实际升级本机到 `0.4.0-rc.1`，真实 workspace 为 v3（见 `actual-upgrade-and-backup-adaptation.md`）。v3.4.3 已按用户 `push` 指令提交并发布（见 `release-3.4.3.md`）。
 - 构建产物已更新 vault 的 `.obsidian/plugins/dsh-harness`（3.4.3），旧三资产备份在临时目录 `dsh-040rc1-compat-20261228-0930/installed-before-v343`。
 - 原始 JSON 日志（含完整会话列表、投影等）在临时目录 `dsh-040rc1-compat-20261228-0930` 供复核；仓库只保留不含隐私正文的摘要。

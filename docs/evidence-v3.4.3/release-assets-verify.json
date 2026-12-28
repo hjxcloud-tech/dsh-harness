@@ -1,0 +1,39 @@
+{
+  "checkedAt": "2026-12-28T02:30:43.004Z",
+  "assets": [
+    {
+      "name": "main.js",
+      "remoteBytes": 1187668,
+      "remoteSha256": "ce8d9e4c3b0f6cbb8005765dc81c7dc9bd9ab75fec4ea3d9ad44167b07450b95",
+      "localBytes": 1187668,
+      "localSha256": "ce8d9e4c3b0f6cbb8005765dc81c7dc9bd9ab75fec4ea3d9ad44167b07450b95",
+      "byteEqual": true,
+      "installedEqualToLocal": true
+    },
+    {
+      "name": "manifest.json",
+      "remoteBytes": 348,
+      "remoteSha256": "ac52837606f89f788869f43f6da5811ecf391f63ddb53746d3ef8da569b825fb",
+      "localBytes": 348,
+      "localSha256": "ac52837606f89f788869f43f6da5811ecf391f63ddb53746d3ef8da569b825fb",
+      "byteEqual": true,
+      "installedEqualToLocal": true
+    },
+    {
+      "name": "styles.css",
+      "remoteBytes": 27248,
+      "remoteSha256": "cd43682c2af13e76bc5a370aeee4029ef0d4b8afb50bded4b00221d355ea27e7",
+      "localBytes": 28220,
+      "localSha256": "0dcec6f554badee1090d7fec9400f42d2ae0fcac5c9e201eae5838e2b2c3ef29",
+      "byteEqual": false,
+      "installedEqualToLocal": true
+    }
+  ],
+  "stylesLfEqual": true,
+  "stylesLfSha256": {
+    "local": "cd43682c2af13e76bc5a370aeee4029ef0d4b8afb50bded4b00221d355ea27e7",
+    "remote": "cd43682c2af13e76bc5a370aeee4029ef0d4b8afb50bded4b00221d355ea27e7"
+  },
+  "manifestVersion": "3.4.3",
+  "ok": true
+}
